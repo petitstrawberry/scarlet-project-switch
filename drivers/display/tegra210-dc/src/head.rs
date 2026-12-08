@@ -50,26 +50,52 @@ impl Timing {
     }
 }
 
+/// Scanout sizes DC1 and the dock surface are validated for.
+pub(crate) fn supported_size(t: &Timing) -> bool {
+    matches!((t.width, t.height), (1280, 720) | (1920, 1080))
+}
+
+/// Parse a DTD at a pixel clock the external DP platform can generate.
+/// Porches are taken from the descriptor: sinks commonly advertise 1080p60
+/// with CEA totals but non-CEA porches (e.g. vfront 2 / vback 38), and the
+/// head and SOR program porches from the timing, not from CEA constants.
 fn detailed_timing(d: &[u8]) -> Option<Timing> {
     let pair = |low: u8, high: u8| u32::from(low) | (u32::from(high) << 8);
-    let pixel_clock = u32::from(u16::from_le_bytes([d[0], d[1]])) * 10;
-    // Progressive, digital separate sync with positive H and V polarity.
-    if d[17] != 0x1e {
+    let clock_khz = u32::from(u16::from_le_bytes([d[0], d[1]])) * 10;
+    // Progressive, digital separate sync with positive H and V polarity, no border.
+    if d[17] != 0x1e || d[15] != 0 || d[16] != 0 {
         return None;
     }
-    [HD, FHD].into_iter().find(|t| {
-        t.clock_khz == pixel_clock
-            && t.width == pair(d[2], d[4] >> 4)
-            && t.height == pair(d[5], d[7] >> 4)
-            && t.htotal() - t.width == pair(d[3], d[4] & 15)
-            && t.vtotal() - t.height == pair(d[6], d[7] & 15)
-            && t.h_front == pair(d[8], (d[11] >> 6) & 3)
-            && t.h_sync == pair(d[9], (d[11] >> 4) & 3)
-            && t.v_front == u32::from((d[10] >> 4) | ((d[11] & 12) << 2))
-            && t.v_sync == u32::from((d[10] & 15) | ((d[11] & 3) << 4))
-            && d[15] == 0
-            && d[16] == 0
-    })
+    if !matches!(clock_khz, 74250 | 148500) {
+        return None;
+    }
+    let width = pair(d[2], d[4] >> 4);
+    let height = pair(d[5], d[7] >> 4);
+    let h_blank = pair(d[3], d[4] & 15);
+    let v_blank = pair(d[6], d[7] & 15);
+    let h_front = pair(d[8], (d[11] >> 6) & 3);
+    let h_sync = pair(d[9], (d[11] >> 4) & 3);
+    let v_front = u32::from((d[10] >> 4) | ((d[11] & 12) << 2));
+    let v_sync = u32::from((d[10] & 15) | ((d[11] & 3) << 4));
+    let t = Timing {
+        width,
+        height,
+        clock_khz,
+        h_front,
+        h_sync,
+        h_back: h_blank.checked_sub(h_front + h_sync)?,
+        v_front,
+        v_sync,
+        v_back: v_blank.checked_sub(v_front + v_sync)?,
+    };
+    (supported_size(&t)
+        && t.h_front > 0
+        && t.h_sync > 0
+        && t.h_back > 0
+        && t.v_front > 0
+        && t.v_sync > 0
+        && t.v_back > 0)
+        .then_some(t)
 }
 
 fn vic(code: u8) -> Option<Timing> {
@@ -80,8 +106,13 @@ fn vic(code: u8) -> Option<Timing> {
     }
 }
 
+/// One entry per size and pixel clock: a sink's own DTD for a mode ranks
+/// where it first appears and a CEA VIC for the same mode is a duplicate.
 fn add_mode(modes: &mut Vec<Timing>, t: Timing) {
-    if !modes.contains(&t) {
+    if !modes
+        .iter()
+        .any(|m| (m.width, m.height, m.clock_khz) == (t.width, t.height, t.clock_khz))
+    {
         modes.push(t);
     }
 }
@@ -183,7 +214,8 @@ pub fn monitor_modes(edid: &[u8]) -> Result<Vec<Timing>, &'static str> {
             129..=144 => dtds.get(usize::from(reference - 129)).copied().flatten(),
             code => vic(code),
         };
-        if let Some(t) = t.filter(|t| advertised.contains(t)) {
+        let same = |m: &&Timing| t.is_some_and(|t| (m.width, m.height, m.clock_khz) == (t.width, t.height, t.clock_khz));
+        if let Some(&t) = advertised.iter().find(same) {
             add_mode(&mut ranked, t);
         }
     }
@@ -301,7 +333,7 @@ impl Fetch {
         depth: u32,
         kind: u32,
     ) -> Result<Self, &'static str> {
-        if !matches!(mode, HD | FHD) || depth != B8G8R8A8 || !matches!(kind, 0 | 0x42) {
+        if !supported_size(&mode) || depth != B8G8R8A8 || !matches!(kind, 0 | 0x42) {
             return Err("unsupported DC1 window configuration");
         }
         // T210 BL_16B2 with block-height 4 fetches complete 128-row groups.
@@ -509,7 +541,7 @@ impl<R: Registers> Head<R> {
         pitch: u32,
         depth: u32,
         kind: u32,
-    ) -> Result<(), &'static str> {
+    ) -> Result<bool, &'static str> {
         let f = Fetch::checked(mode, addr, pitch, depth, kind)?;
         let io = &self.0;
         io.write(ACCESS, 1);
@@ -528,10 +560,16 @@ impl<R: Registers> Head<R> {
         // Clear *after* posting ACT_REQ, including a frame end concurrent
         // with submission. Losing that edge only delays retirement one frame.
         io.write(INT_STATUS, FRAME_END);
+        // A window FIFO underflow is a transient bandwidth miss: the timing
+        // generator keeps running and the next frame refetches. Report it to
+        // the caller instead of failing the flip, which would tear down the
+        // whole output and force a reconnect for one glitched frame.
+        let mut underflow = false;
         self.until(|| {
             let status = io.read(INT_STATUS);
             if status & FIFO_ERROR != 0 {
-                return Err("DC1 window A FIFO fault");
+                io.write(INT_STATUS, FIFO_ERROR);
+                underflow = true;
             }
             if status & FRAME_END == 0 {
                 return Ok(false);
@@ -540,7 +578,8 @@ impl<R: Registers> Head<R> {
             Ok(io.read(STATE) & mask == 0
                 && io.read(COMMAND) & MODE_MASK == CONTINUOUS
                 && self.fetching(f))
-        })
+        })?;
+        Ok(underflow)
     }
 
     fn idle(&self) -> bool {
@@ -627,6 +666,37 @@ mod tests {
         checksum(ext);
         checksum(&mut edid[..128]);
         edid
+    }
+
+    #[test]
+    fn sink_dtd_with_non_cea_porches_is_offered() {
+        // Innoview portable monitor: 1080p60 at 148.5 MHz with CEA totals but
+        // vfront 2 / vback 38, no VIC 16, plus 120/144 Hz DTDs DC1 cannot clock.
+        const INNOVIEW: [u8; 256] = [
+        0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x64, 0x74, 0x3c, 0x4a, 0x00, 0x00, 0x00, 0x00,
+        0x0e, 0x22, 0x01, 0x03, 0x80, 0x29, 0x17, 0x78, 0x2a, 0xef, 0x65, 0xa6, 0x56, 0x52, 0x9d, 0x28,
+        0x0b, 0x50, 0x54, 0x21, 0x08, 0x00, 0xb3, 0x00, 0x81, 0x80, 0xa9, 0xc0, 0xd1, 0xc0, 0x01, 0x01,
+        0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x02, 0x3a, 0x80, 0x18, 0x71, 0x38, 0x2d, 0x40, 0x58, 0x2c,
+        0x25, 0x00, 0x99, 0xe6, 0x10, 0x00, 0x00, 0x1e, 0x00, 0x00, 0x00, 0xfc, 0x00, 0x49, 0x6e, 0x6e,
+        0x6f, 0x76, 0x69, 0x65, 0x77, 0x0a, 0x20, 0x20, 0x20, 0x20, 0x00, 0x00, 0x00, 0xff, 0x00, 0x0a,
+        0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x00, 0x00, 0x00, 0xfd,
+        0x00, 0x30, 0x64, 0x1e, 0x87, 0x24, 0x00, 0x0a, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x01, 0x5a,
+        0x02, 0x03, 0x3b, 0xf2, 0x47, 0x04, 0x01, 0x02, 0x03, 0x04, 0x13, 0x1f, 0xe2, 0x00, 0xd5, 0xe3,
+        0x05, 0xc0, 0x00, 0x23, 0x09, 0x07, 0x07, 0x83, 0x01, 0x00, 0x00, 0x67, 0x03, 0x0c, 0x00, 0x10,
+        0x00, 0x18, 0x48, 0xe6, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0x68, 0x1a, 0x00, 0x00, 0x01, 0x01,
+        0x30, 0x64, 0xe6, 0x67, 0xd8, 0x5d, 0xc4, 0x01, 0x44, 0x80, 0x01, 0x2a, 0x44, 0x80, 0xa0, 0x70,
+        0x38, 0x27, 0x40, 0x30, 0x20, 0x45, 0x00, 0x99, 0xe6, 0x10, 0x00, 0x00, 0x1e, 0xec, 0x5a, 0x80,
+        0xa0, 0x70, 0x38, 0x27, 0x40, 0x30, 0x20, 0x35, 0x00, 0x99, 0xe6, 0x10, 0x00, 0x00, 0x1e, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xae,
+        ];
+        let modes = monitor_modes(&INNOVIEW).unwrap();
+        assert_eq!(modes.len(), 2);
+        let fhd = modes[0];
+        assert_eq!((fhd.width, fhd.height, fhd.clock_khz), (1920, 1080, 148500));
+        assert_eq!((fhd.v_front, fhd.v_sync, fhd.v_back), (2, 5, 38));
+        assert_eq!((fhd.htotal(), fhd.vtotal()), (FHD.htotal(), FHD.vtotal()));
+        assert_eq!(modes[1], HD);
     }
 
     #[test]
@@ -829,7 +899,7 @@ mod head_register_tests {
         head.route(true).unwrap();
         head
     }
-    fn flip(head: &Head<RefCell<Model>>) -> Result<(), &'static str> {
+    fn flip(head: &Head<RefCell<Model>>) -> Result<bool, &'static str> {
         head.flip(HD, BACK, 5184, B8G8R8A8, 0x42)
     }
 
@@ -972,7 +1042,7 @@ mod head_register_tests {
     }
 
     #[test]
-    fn fifo_fault_fails_flip_and_invalid_layout_never_arms_dma() {
+    fn fifo_fault_is_reported_and_invalid_layout_never_arms_dma() {
         let head = started();
         let count = head.0.borrow().requests.len();
         assert!(head.flip(HD, (1 << 34) - 4096, 5120, 12, 0).is_err());
@@ -984,7 +1054,7 @@ mod head_register_tests {
             .borrow_mut()
             .immediate
             .insert(INT_STATUS, FIFO_ERROR | FRAME_END);
-        assert_eq!(flip(&head), Err("DC1 window A FIFO fault"));
+        assert_eq!(flip(&head), Ok(true));
         head.stop().unwrap();
     }
 }
