@@ -26,7 +26,13 @@ pub struct NvdecPlatform {
     mc: Mmio,
     pub completion: crate::Host1xSyncpoint,
     original_source: u32,
+    _smmu: crate::smmu::LinearSpace,
 }
+
+/// MC SWGROUP ASID register for NVDEC (Linux tegra210_swgroups).
+const NVDEC_SWGROUP_ASID: usize = 0xab4;
+/// Unused by firmware and every other Scarlet client, which stay in bypass.
+const NVDEC_ASID: u32 = 127;
 
 fn poll(regs: Mmio, offset: usize, mask: u32, expected: u32) -> Result<(), &'static str> {
     let until = time::current_time_ns().saturating_add(100_000_000);
@@ -73,9 +79,7 @@ impl NvdecPlatform {
             if car.regs.read(0x10) & (1 << 28) == 0 || car.regs.read(4) & (1 << 28) != 0 {
                 return Err("NVDEC requires active host1x");
             }
-            if mc.read(0x10) & 1 != 0 && mc.read(0xab4) & (1 << 31) != 0 {
-                return Err("NVDEC inherited SMMU translation is unsupported");
-            }
+
             original_source = car.regs.read(SOURCE);
             if pmc.read(0x38) == u32::MAX
                 || pmc.read(0x2c) == u32::MAX
@@ -84,6 +88,12 @@ impl NvdecPlatform {
                 return Err("NVDEC platform registers unreadable");
             }
         }
+        // NVDEC reaches only 32-bit bus addresses. Translate it through a
+        // linear SMMU window over all DRAM before its Falcon first runs, so
+        // buffers above 4 GiB are reachable. The engine is still in reset.
+        let smmu = crate::smmu::LinearSpace::new(mc, NVDEC_ASID)?;
+        smmu.attach(mc, NVDEC_SWGROUP_ASID)?;
+        crate::smmu::set_nvdec_translated();
         Ok(Self {
             car,
             pmc,
@@ -91,6 +101,7 @@ impl NvdecPlatform {
             mc,
             completion: crate::Host1xSyncpoint::allocate()?,
             original_source,
+            _smmu: smmu,
         })
     }
 
