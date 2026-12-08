@@ -4,14 +4,14 @@ schema_version = 2
 name = "scarlet-aarch64-switch-l4t"
 
 [userspace]
-cargo-config = ".scarlet/userspace.toml"
+cargo-config = "userspace.toml"
 
 [bsp]
 path = "bsp"
 package = "scarlet"
 
 [bsp.kernel]
-source = { git = "https://github.com/petitstrawberry/Scarlet", rev = "1a0c72ddd39507c55f67d89a4be37ea1c5487e27" }
+source = { git = "https://github.com/petitstrawberry/Scarlet", rev = "874480500eed888894beb1133311fd5612b2aaa8" }
 features = { linux-boot = true, limine = false, hypervisor = false, network = true, user-fpu = true, user-vector = true, sync-debug = false }
 
 [modules]

@@ -97,14 +97,8 @@ def build(project, install_dir=None):
     shutil.copy2(artifact, library)
     shutil.copy2(PLUGIN / MANIFEST, manifest)
     (output / "driver-elf.json").write_text(json.dumps(report, indent=2) + "\n")
-    # As in Scarlet's native driver bundle, prepare linkage before subsequent
-    # Cargo layers. Application dependency selection stays with cargo-scarlet.
-    flags = ["--cfg", 'getrandom_backend="custom"', "-Zdefault-visibility=hidden",
-             "-C", "link-arg=--dynamic-linker=/bin/scarlet-ld",
-             "-C", "link-arg=--as-needed", "-C", f"link-arg={library}",
-             "-C", "link-arg=--unresolved-symbols=ignore-all"]
-    (project.resolve() / ".scarlet/userspace.toml").write_text(
-        '[target.aarch64-unknown-scarlet]\nrustflags = ' + json.dumps(flags) + '\n')
+    # Applications do not link this driver: SGFX loads it with dlopen, and the
+    # Scarlet toolchain links the resident loader's dl* imports itself.
     if install_dir is not None:
         install_dir.mkdir(parents=True, exist_ok=True)
         for path in (library, manifest):

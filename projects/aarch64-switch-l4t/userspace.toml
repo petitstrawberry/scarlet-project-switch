@@ -1,0 +1,16 @@
+# Cargo configuration for every userspace package in this project's images.
+#
+# Only compile-time settings live here. Linking needs nothing project-specific:
+# the Scarlet toolchain sets /bin/scarlet-ld as the interpreter and keeps the
+# resident loader's dl* symbols as dynamic imports, while any other unresolved
+# symbol is still a link error. Applications do not link SGFX drivers; SGFX
+# loads them at run time.
+[target.aarch64-unknown-scarlet]
+rustflags = [
+    # getrandom 0.3/0.4 uses the custom backend backed by Scarlet's GetRandom
+    # syscall, as in Scarlet's own workspace configuration.
+    "--cfg", 'getrandom_backend="custom"',
+    # Same symbol visibility as Scarlet's native SGFX packages, so shared
+    # libraries built here export only their intended entry points.
+    "-Zdefault-visibility=hidden",
+]

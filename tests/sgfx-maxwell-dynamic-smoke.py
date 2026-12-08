@@ -98,8 +98,12 @@ def prepare(args, output, commands):
              "-fno-stack-protector", "-fno-builtin", "-fno-asynchronous-unwind-tables", "-O1",
              f"-DSCARLET_REQUIRE_YCBCR={int(has_ycbcr)}", "-I", sgfx / "crates/sgfx-backend-abi/include",
              "-c", ROOT / "tests/sgfx-maxwell-dynamic-smoke.c", "-o", client_object], commands, log)
-        # A shared input makes LLD keep interpreter-supplied dl* imports.
-        # --as-needed leaves the Maxwell DSO out of DT_NEEDED; only dlopen loads it.
+        # This C client is linked by LLD directly, without rustc's Scarlet
+        # loader-import check, so it relies on the audit below instead: the
+        # only unresolved symbols must be the resident loader's dl* imports.
+        # A shared input makes LLD keep those imports; --as-needed leaves the
+        # Maxwell DSO out of DT_NEEDED, so only dlopen loads it. Rust
+        # applications need neither flag.
         linker = shutil.which("ld.lld") or shutil.which("rust-lld")
         if linker is None:
             raise ValueError("ld.lld or rust-lld is required")

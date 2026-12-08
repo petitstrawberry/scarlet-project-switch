@@ -234,6 +234,19 @@ class BuildTests(unittest.TestCase):
         self.assertEqual({path.name for path in install.iterdir()}, {builder.LIBRARY, builder.MANIFEST})
         self.assertEqual((install / builder.LIBRARY).read_bytes(), b"audited driver fixture")
         self.assertEqual((install / builder.MANIFEST).read_bytes(), (self.plugin / builder.MANIFEST).read_bytes())
+        # Building the driver must not decide how applications link.
+        self.assertFalse((self.project / ".scarlet/userspace.toml").exists())
+
+    def test_project_userspace_config_has_no_link_workarounds(self):
+        project = ROOT / "projects/aarch64-switch-l4t"
+        manifest = tomllib.loads((project / "scarlet.toml").read_text())
+        config_path = project / manifest["userspace"]["cargo-config"]
+        self.assertNotIn(".scarlet", config_path.relative_to(project).parts)
+        flags = tomllib.loads(config_path.read_text())["target"][builder.TARGET]["rustflags"]
+        self.assertIn('getrandom_backend="custom"', flags)
+        # The toolchain links the resident loader's dl* imports; no flag may
+        # suppress unresolved symbols or link a dlopen-loaded SGFX driver.
+        self.assertFalse(any("link-arg" in flag or "unresolved-symbols" in flag for flag in flags), flags)
 
     def test_failed_audit_never_creates_an_install_destination(self):
         install = self.root / "staging/lib/sgfx"
