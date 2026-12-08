@@ -11,7 +11,7 @@ path = "bsp"
 package = "scarlet"
 
 [bsp.kernel]
-source = { git = "https://github.com/petitstrawberry/Scarlet", rev = "874480500eed888894beb1133311fd5612b2aaa8" }
+source = { git = "https://github.com/petitstrawberry/Scarlet", rev = "bd73e22f51de4bd4f3c3b0317f65fd19bdd6569e" }
 features = { linux-boot = true, limine = false, hypervisor = false, network = true, user-fpu = true, user-vector = true, sync-debug = false }
 
 [modules]
@@ -45,12 +45,12 @@ path = "bundles/sgfx-maxwell.toml"
 
 [[images.initramfs.layers]]
 kind = "bundle"
-source = { git = "https://github.com/petitstrawberry/Scarlet", rev = "874480500eed888894beb1133311fd5612b2aaa8" }
+source = { git = "https://github.com/petitstrawberry/Scarlet", rev = "bd73e22f51de4bd4f3c3b0317f65fd19bdd6569e" }
 subdir = "bundles/base"
 
 [[images.initramfs.layers]]
 kind = "bundle"
-source = { git = "https://github.com/petitstrawberry/Scarlet", rev = "874480500eed888894beb1133311fd5612b2aaa8" }
+source = { git = "https://github.com/petitstrawberry/Scarlet", rev = "bd73e22f51de4bd4f3c3b0317f65fd19bdd6569e" }
 subdir = "bundles/cli-utils"
 
 [[images.initramfs.layers]]
@@ -60,12 +60,12 @@ subdir = "scarlet"
 
 [[images.initramfs.layers]]
 kind = "bundle"
-source = { git = "https://github.com/petitstrawberry/Scarlet", rev = "874480500eed888894beb1133311fd5612b2aaa8" }
+source = { git = "https://github.com/petitstrawberry/Scarlet", rev = "bd73e22f51de4bd4f3c3b0317f65fd19bdd6569e" }
 subdir = "bundles/wireless"
 
 [[images.initramfs.layers]]
 kind = "bundle"
-source = { git = "https://github.com/petitstrawberry/Scarlet", rev = "874480500eed888894beb1133311fd5612b2aaa8" }
+source = { git = "https://github.com/petitstrawberry/Scarlet", rev = "bd73e22f51de4bd4f3c3b0317f65fd19bdd6569e" }
 subdir = "bundles/bluetooth"
 
 [[images.initramfs.layers]]
@@ -104,7 +104,7 @@ path = "bundles/sgfx-maxwell.toml"
 
 [[images.rootfs.layers]]
 kind = "bundle"
-source = { git = "https://github.com/petitstrawberry/Scarlet", rev = "874480500eed888894beb1133311fd5612b2aaa8" }
+source = { git = "https://github.com/petitstrawberry/Scarlet", rev = "bd73e22f51de4bd4f3c3b0317f65fd19bdd6569e" }
 subdir = "bundles/full"
 
 # Vellum with GPU-tiled PDF pages (bundles/full still pins 8f3ff96).

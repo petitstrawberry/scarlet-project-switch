@@ -4,4 +4,4 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-scarlet-std = { git = "https://github.com/petitstrawberry/Scarlet", rev = "874480500eed888894beb1133311fd5612b2aaa8" }
+scarlet-std = { git = "https://github.com/petitstrawberry/Scarlet", rev = "bd73e22f51de4bd4f3c3b0317f65fd19bdd6569e" }

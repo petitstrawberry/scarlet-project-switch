@@ -8,7 +8,7 @@ path = "bsp"
 package = "scarlet"
 
 [bsp.kernel]
-source = { git = "https://github.com/petitstrawberry/Scarlet", rev = "874480500eed888894beb1133311fd5612b2aaa8" }
+source = { git = "https://github.com/petitstrawberry/Scarlet", rev = "bd73e22f51de4bd4f3c3b0317f65fd19bdd6569e" }
 features = { linux-boot = true, limine = false, hypervisor = false, network = true, user-fpu = true, user-vector = true }
 
 [modules]
@@ -19,7 +19,7 @@ output = ".scarlet/images/initramfs.cpio"
 
 [[images.initramfs.layers]]
 kind = "cargo"
-source = { git = "https://github.com/petitstrawberry/Scarlet", rev = "874480500eed888894beb1133311fd5612b2aaa8" }
+source = { git = "https://github.com/petitstrawberry/Scarlet", rev = "bd73e22f51de4bd4f3c3b0317f65fd19bdd6569e" }
 subdir = "user/scarlet-ld"
 package = "scarlet-ld"
 bin = "scarlet-ld"
