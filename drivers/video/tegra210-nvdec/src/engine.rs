@@ -6,7 +6,7 @@ use crate::{
     layout::align,
 };
 use scarlet::{arch, mem::page::ContiguousPages, time, vm::vmem::MemoryAttribute};
-use scarlet_driver_tegra210::{Mmio, NvdecPlatform, delay_us};
+use scarlet_driver_tegra210::{Mmio, NvdecPlatform, delay_us, smmu::nvdec_device_address as device_address};
 
 pub struct Dma {
     pages: ContiguousPages,
@@ -16,12 +16,20 @@ impl Dma {
         if size == 0 || size > 64 * 1024 * 1024 {
             return Err("NVDEC DMA size invalid");
         }
-        let mut pages =
-            ContiguousPages::new(align(size, 4096) / 4096).ok_or("NVDEC DMA allocation failed")?;
-        if pages.as_paddr() + align(size, 4096) as u64 > 1 << 34 {
-            return Err("NVDEC DMA address exceeds 34 bits");
+        // NVDEC reaches DRAM through the platform's linear SMMU window, so
+        // the buffer may live anywhere; device addresses come from address().
+        let mut pages = ContiguousPages::new(align(size, 4096) / 4096)
+            .ok_or("NVDEC DMA allocation failed")?;
+        device_address(pages.as_paddr() + align(size, 4096) as u64 - 1)?;
+        if let Err(e) = pages.retag_memory_attribute(MemoryAttribute::NonCacheable) {
+            scarlet::println!(
+                "nvdec: DMA retag failed paddr={:#x} size={:#x}: {}",
+                pages.as_paddr(),
+                size,
+                e
+            );
+            return Err(e);
         }
-        pages.retag_memory_attribute(MemoryAttribute::NonCacheable)?;
         let mut result = Self { pages };
         result.bytes_mut().fill(0);
         Ok(result)
@@ -32,9 +40,12 @@ impl Dma {
     pub fn size(&self) -> usize {
         self.pages.len() * 4096
     }
+    /// NVDEC bus address of `offset`, in the 256-byte units its methods take.
     pub fn address(&self, offset: usize) -> u32 {
         assert!(offset < self.pages.len() * 4096 && offset & 255 == 0);
-        ((self.pages.as_paddr() + offset as u64) >> 8) as u32
+        let bus = device_address(self.pages.as_paddr() + offset as u64)
+            .expect("NVDEC DMA was validated at allocation");
+        (bus >> 8) as u32
     }
     pub fn bytes(&self) -> &[u8] {
         // The pages remain owned until hardware retirement. NC is used for

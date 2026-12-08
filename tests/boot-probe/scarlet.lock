@@ -6,8 +6,8 @@ hash = "sha256:fc737ba77308c6ab6ad7c8913792714097ffefd063b129f6d353dd6620a5c594"
 [[sections.initramfs.layers]]
 kind = "cargo"
 git = "https://github.com/petitstrawberry/Scarlet"
-git_ref = "1a0c72ddd39507c55f67d89a4be37ea1c5487e27"
-resolved_rev = "1a0c72ddd39507c55f67d89a4be37ea1c5487e27"
+git_ref = "bd73e22f51de4bd4f3c3b0317f65fd19bdd6569e"
+resolved_rev = "bd73e22f51de4bd4f3c3b0317f65fd19bdd6569e"
 package = "scarlet-ld"
 bin = "scarlet-ld"
 subdir = "user/scarlet-ld"
@@ -17,7 +17,7 @@ hash = ""
 [sections.initramfs.layers.source]
 type = "git"
 url = "https://github.com/petitstrawberry/Scarlet"
-rev = "1a0c72ddd39507c55f67d89a4be37ea1c5487e27"
+rev = "bd73e22f51de4bd4f3c3b0317f65fd19bdd6569e"
 
 [[sections.initramfs.layers]]
 kind = "cargo"

@@ -73,6 +73,47 @@ impl Drop for State {
 struct Backend {
     state: SpinLock<State>,
 }
+impl Backend {
+    fn submit_h264(
+        &self,
+        request: &VideoBackendH264StatelessRequest,
+    ) -> Result<(), &'static str> {
+        let started = time::current_time_ns();
+        let geometry = Geometry::from_params(&request.h264)?;
+        let mut s = self.state.lock();
+        if s.lifecycle.owner() != Some(request.decode.stream_id) {
+            return Err("NVDEC session ID invalid");
+        }
+        if s.pending.is_some() {
+            return Err("NVDEC decode already in flight");
+        }
+        if s.lifecycle.error().is_some() {
+            return Err("NVDEC session must be reopened after failure");
+        }
+        if s.session
+            .as_ref()
+            .is_none_or(|session| session.geometry != geometry)
+        {
+            if request.h264.decode_params.flags & SCARLET_VIDEO_H264_DECODE_PARAM_FLAG_IDR == 0 {
+                return Err("NVDEC resolution changes require an IDR picture");
+            }
+            s.session = Some(Session::new(request.decode.stream_id, geometry)?);
+        }
+        let State {
+            engine,
+            session,
+            pending,
+            ..
+        } = &mut *s;
+        *pending = Some(session.as_mut().unwrap().submit(engine, request)?);
+        s.timing.width = geometry.visible_width;
+        s.timing.height = geometry.visible_height;
+        s.timing.submitted += 1;
+        s.timing.submit_ns += time::current_time_ns().saturating_sub(started);
+        Ok(())
+    }
+}
+
 impl VideoDecodeBackend for Backend {
     fn name(&self) -> &'static str {
         "tegra210-nvdec"
@@ -165,39 +206,11 @@ impl VideoDecodeBackend for Backend {
         &self,
         request: &VideoBackendH264StatelessRequest,
     ) -> Result<(), &'static str> {
-        let started = time::current_time_ns();
-        let geometry = Geometry::from_params(&request.h264)?;
-        let mut s = self.state.lock();
-        if s.lifecycle.owner() != Some(request.decode.stream_id) {
-            return Err("NVDEC session ID invalid");
+        let result = self.submit_h264(request);
+        if let Err(e) = result {
+            scarlet::println!("nvdec: decode request rejected: {}", e);
         }
-        if s.pending.is_some() {
-            return Err("NVDEC decode already in flight");
-        }
-        if s.lifecycle.error().is_some() {
-            return Err("NVDEC session must be reopened after failure");
-        }
-        if s.session
-            .as_ref()
-            .is_none_or(|session| session.geometry != geometry)
-        {
-            if request.h264.decode_params.flags & SCARLET_VIDEO_H264_DECODE_PARAM_FLAG_IDR == 0 {
-                return Err("NVDEC resolution changes require an IDR picture");
-            }
-            s.session = Some(Session::new(request.decode.stream_id, geometry)?);
-        }
-        let State {
-            engine,
-            session,
-            pending,
-            ..
-        } = &mut *s;
-        *pending = Some(session.as_mut().unwrap().submit(engine, request)?);
-        s.timing.width = geometry.visible_width;
-        s.timing.height = geometry.visible_height;
-        s.timing.submitted += 1;
-        s.timing.submit_ns += time::current_time_ns().saturating_sub(started);
-        Ok(())
+        result
     }
     fn dequeue_frame(&self, id: u32) -> Result<Option<VideoBackendDecodedFrame>, &'static str> {
         let mut s = self.state.lock();

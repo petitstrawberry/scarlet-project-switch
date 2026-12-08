@@ -4,7 +4,7 @@
 //! tokens. User bytes can never select a GPU method, physical address or shader.
 
 use crate::{
-    gmmu::{VA_LIMIT, clean, pages, pages_aligned},
+    gmmu::{GpuPages, VA_LIMIT},
     runtime::Power,
 };
 use alloc::{boxed::Box, collections::BTreeMap, sync::Arc, vec::Vec};
@@ -18,12 +18,13 @@ use scarlet::{
         gpu::*,
         graphics::{GpuDisplayResource, PixelFormat},
     },
-    mem::page::ContiguousPages,
     sync::Mutex,
     time,
 };
 
 const COOKIE: u64 = 0x474d323042535031;
+/// Largest single GPU object: a quarter of the shared GMMU address space.
+const MAX_OBJECT_BYTES: usize = VA_LIMIT as usize / 4;
 const DIALECT_TOKEN: u64 = 0x474d325347465801;
 const DIALECT: &[u8] = b"maxwell-sgfx-ops-v1";
 const PROGRAMMABLE_DIALECT_TOKEN: u64 = 0x474d325347465802;
@@ -57,7 +58,7 @@ pub(super) enum Kind {
     },
 }
 pub(super) struct Memory {
-    pub pages: Option<ContiguousPages>,
+    pub pages: Option<GpuPages>,
     pub va: usize,
     pub size: u64,
     pub kind: Kind,
@@ -158,7 +159,11 @@ impl State {
         let count = usize::try_from(size)
             .map_err(|_| "GPU object too large")?
             .div_ceil(4096);
-        if count == 0 || count > 0x1000000 / 4096 {
+        // GMMU pages need not be physically contiguous, so one object is
+        // bounded only by a share of the 1 GiB address space: 4096x4096
+        // BGRA (64 MiB) and larger textures fit, while no single object can
+        // claim the whole space that SWS and every client share.
+        if count == 0 || count > MAX_OBJECT_BYTES / 4096 {
             return Err(self.allocation_error(size, "GPU object size exceeds address-space budget"));
         }
         // The private 0x500000..0x501fff proof surface stays mapped for the
@@ -186,15 +191,17 @@ impl State {
         {
             return Err(self.allocation_error(size, "GM20B GPU address space exhausted"));
         }
-        let memory = (if tiled {
-            pages_aligned(count, alignment)
-        } else {
-            pages(count)
-        })
-        .map_err(|error| self.allocation_error(size, error))?;
+        // DC scans presentable images out by physical address without an
+        // MMU; everything else is reached only through GMMU translation.
+        let contiguous = matches!(
+            &kind,
+            Kind::Image { create, .. } if create.usage & GPU_IMAGE_USAGE_PRESENTABLE != 0
+        );
+        let memory = GpuPages::allocate(count, alignment, contiguous)
+            .map_err(|error| self.allocation_error(size, error))?;
         // The allocator zeroes through the cached CPU mapping. Publish those
         // lines before DMA so a later eviction cannot overwrite GPU output.
-        clean(&memory);
+        memory.clean_all();
         let object = self.next_object;
         self.next_object = self
             .next_object
@@ -280,7 +287,8 @@ impl State {
                 )
                 .ok_or("image overflow")?;
         }
-        if size > 0x1000000 {
+        // Producer pages are mapped extent by extent, like private objects.
+        if size > MAX_OBJECT_BYTES as u64 {
             return Err("GM20B imported image too large");
         }
         let mut planes = [GpuBackendImagePlaneLayout::EMPTY; 4];
@@ -513,7 +521,8 @@ impl GpuBackendImage for Image {
             return None;
         }
         let owner: Arc<dyn scarlet::device::gpu::GpuDisplayBackingOwner> = self.memory.clone();
-        let paddr = self.memory.pages.as_ref().unwrap().as_paddr();
+        // Presentable images are always allocated as one physical extent.
+        let paddr = self.memory.pages.as_ref()?.contiguous_paddr()?;
         let stride = layout.planes[0].row_pitch;
         if layout.modifier == GPU_IMAGE_MODIFIER_NVIDIA_BLOCK_LINEAR_16BX2_H4 {
             GpuDisplayResource::new_modified(
@@ -682,67 +691,167 @@ impl Context {
             })
             .map_err(|_| "image transfer layout mismatch")?;
         let pitch = sub.level.row_pitch;
+        let pages = mem.pages.as_ref().ok_or("image has no private GPU pages")?;
+        let backing = BackingRuns::new(backing)?;
         if layout.modifier != GPU_IMAGE_MODIFIER_LINEAR {
             // Generic backing is linear CPU staging. The independent private
             // DMA allocation follows the block-linear modifier. Preserve all
             // pixels outside a partial update when acquiring cache lines.
-            let gpu_base = mem.pages.as_ref().unwrap().as_vaddr();
-            arch::invalidate_dcache_to_poc_range(gpu_base, mem.size as usize);
+            pages.invalidate_all();
             for y in rect.dst_y..rect.dst_y + rect.height {
                 let mut x = rect.dst_x as usize * 4;
                 let end = x + rect.width as usize * 4;
                 while x < end {
                     let n = (16 - x % 16).min(end - x);
-                    let generic = scarlet::vm::phys_to_virt(
-                        backing.paddr + sub.offset + y as u64 * pitch as u64 + x as u64,
-                    );
+                    let generic = usize::try_from(sub.offset + y as u64 * pitch as u64 + x as u64)
+                        .map_err(|_| "image transfer offset exceeds address space")?;
                     let offset = planned
                         .byte_offset(sub, x as u32, y)
                         .map_err(|_| "image transfer GPU offset overflow")?;
-                    let gpu = gpu_base
-                        + usize::try_from(offset)
-                            .map_err(|_| "image transfer offset exceeds address space")?;
-                    unsafe {
-                        if readback {
-                            core::ptr::copy_nonoverlapping(gpu as *const u8, generic as *mut u8, n);
-                        } else {
-                            core::ptr::copy_nonoverlapping(generic as *const u8, gpu as *mut u8, n);
+                    let gpu = usize::try_from(offset)
+                        .map_err(|_| "image transfer offset exceeds address space")?;
+                    // A 16-byte piece almost never straddles an extent: copy
+                    // it directly and split only at a boundary.
+                    match (backing.locate(generic), pages.locate(gpu)) {
+                        (Some((staging, left)), Some((private, right)))
+                            if left >= n && right >= n =>
+                        unsafe {
+                            // SAFETY: both runs hold n bytes inside allocations
+                            // this image retains; staging never aliases them.
+                            if readback {
+                                core::ptr::copy_nonoverlapping(
+                                    private as *const u8,
+                                    staging as *mut u8,
+                                    n,
+                                );
+                            } else {
+                                core::ptr::copy_nonoverlapping(
+                                    staging as *const u8,
+                                    private as *mut u8,
+                                    n,
+                                );
+                            }
                         }
+                        _ => copy_staging(&backing, generic, pages, gpu, n, readback, false)?,
                     }
                     x += n;
                 }
             }
             if !readback {
-                arch::clean_dcache_to_poc_range(gpu_base, mem.size as usize);
+                pages.clean_all();
             }
             return Ok(());
         }
         for y in 0..rect.height {
             let offset = rect.backing_offset as usize + y as usize * pitch as usize;
             let n = rect.width as usize * 4;
-            let generic = scarlet::vm::phys_to_virt(backing.paddr + offset as u64);
-            let gpu = mem.pages.as_ref().unwrap().as_vaddr() + offset;
-            if readback {
-                arch::invalidate_dcache_to_poc_range(gpu, n);
-                unsafe {
-                    core::ptr::copy_nonoverlapping(gpu as *const u8, generic as *mut u8, n);
-                }
-            } else {
-                // The GPU may have written the surrounding pixels. Fetch the
-                // latest cache line before a partial CPU update so cleaning
-                // it cannot overwrite untouched pixels with a stale alias.
-                arch::invalidate_dcache_to_poc_range(gpu, n);
-                unsafe {
-                    core::ptr::copy_nonoverlapping(generic as *const u8, gpu as *mut u8, n);
-                }
-                arch::clean_dcache_to_poc_range(gpu, n);
-            }
+            // Linear private storage mirrors the staging layout byte for byte.
+            // On upload the GPU may have written the surrounding pixels: each
+            // run fetches the latest line before a partial CPU update so
+            // cleaning it cannot overwrite untouched pixels with a stale alias.
+            copy_staging(&backing, offset, pages, offset, n, readback, true)?;
         }
         // The CPU-access reservation drained admitted GPU work before this transfer.
         // Imported layouts are checked by the same transfer validation.
         Ok(())
     }
 }
+/// Kernel-virtual runs of a generic image backing, which may be segmented.
+struct BackingRuns {
+    /// (byte offset in the backing, kernel virtual address, length).
+    runs: Vec<(usize, usize, usize)>,
+    bytes: usize,
+}
+
+impl BackingRuns {
+    fn new(info: &GpuImageBackingInfo) -> Result<Self, &'static str> {
+        let mut runs = Vec::new();
+        runs.try_reserve_exact(info.physical_segments().len())
+            .map_err(|_| "image backing run allocation failed")?;
+        let mut bytes = 0usize;
+        for segment in info.physical_segments() {
+            runs.push((bytes, scarlet::vm::phys_to_virt(segment.physical_addr()), segment.length()));
+            bytes = bytes
+                .checked_add(segment.length())
+                .ok_or("image backing size overflow")?;
+        }
+        Ok(Self { runs, bytes })
+    }
+
+    /// Kernel virtual address of `offset` and the bytes left in its run.
+    fn locate(&self, offset: usize) -> Option<(usize, usize)> {
+        if offset >= self.bytes {
+            return None;
+        }
+        let (start, address, length) = self.runs[self.runs.partition_point(|run| run.0 <= offset) - 1];
+        Some((address + offset - start, length - (offset - start)))
+    }
+
+    fn for_each_run(
+        &self,
+        offset: usize,
+        len: usize,
+        mut visit: impl FnMut(usize, usize) -> Result<(), &'static str>,
+    ) -> Result<(), &'static str> {
+        if offset.checked_add(len).is_none_or(|end| end > self.bytes) {
+            return Err("image transfer outside its backing");
+        }
+        let mut index = self.runs.partition_point(|run| run.0 <= offset) - 1;
+        let (mut offset, mut remaining) = (offset, len);
+        while remaining != 0 {
+            let (start, address, length) = self.runs[index];
+            let within = offset - start;
+            let run = (length - within).min(remaining);
+            visit(address + within, run)?;
+            offset += run;
+            remaining -= run;
+            index += 1;
+        }
+        Ok(())
+    }
+}
+
+/// Copy `len` bytes between generic staging and private GPU pages, splitting
+/// at every physical extent boundary on either side.
+///
+/// `maintain` performs per-run cache maintenance on the GPU side (linear
+/// images); block-linear transfers maintain the whole object instead.
+fn copy_staging(
+    backing: &BackingRuns,
+    staging_offset: usize,
+    pages: &GpuPages,
+    gpu_offset: usize,
+    len: usize,
+    readback: bool,
+    maintain: bool,
+) -> Result<(), &'static str> {
+    let mut progress = 0;
+    backing.for_each_run(staging_offset, len, |staging, run| {
+        let mut inner = 0;
+        pages.for_each_run(gpu_offset + progress, run, |gpu, n| {
+            let staging = staging + inner;
+            if maintain {
+                arch::invalidate_dcache_to_poc_range(gpu, n);
+            }
+            // SAFETY: both runs are bounded inside allocations this image
+            // retains, and staging and private pages never overlap.
+            unsafe {
+                if readback {
+                    core::ptr::copy_nonoverlapping(gpu as *const u8, staging as *mut u8, n);
+                } else {
+                    core::ptr::copy_nonoverlapping(staging as *const u8, gpu as *mut u8, n);
+                }
+            }
+            if maintain && !readback {
+                arch::clean_dcache_to_poc_range(gpu, n);
+            }
+            inner += n;
+        })?;
+        progress += run;
+        Ok(())
+    })
+}
+
 impl GpuBackendContext for Context {
     fn begin_image_cpu_access(
         &self,
@@ -985,16 +1094,14 @@ impl Shared {
         let sequence = s.diagnostic_submissions;
         let trace = sequence <= 4;
         for buffer in &prepared.buffers {
-            let destination =
-                buffer.span.memory.pages.as_ref().unwrap().as_vaddr() + buffer.span.start;
-            unsafe {
-                core::ptr::copy_nonoverlapping(
-                    buffer.bytes.as_ptr(),
-                    destination as *mut u8,
-                    buffer.bytes.len(),
-                );
-            }
-            arch::clean_dcache_to_poc_range(destination, buffer.bytes.len());
+            buffer
+                .span
+                .memory
+                .pages
+                .as_ref()
+                .ok_or(GpuBackendSubmitError::Rejected("buffer has no private GPU pages"))?
+                .write(buffer.span.start, &buffer.bytes)
+                .map_err(GpuBackendSubmitError::Rejected)?;
         }
         let uploaded = time::current_time_ns();
         let mut arenas = Vec::new();
@@ -1015,15 +1122,11 @@ impl Shared {
                 // has no public object identity and cannot become an attachment.
                 let (_, memory) =
                     s.allocate(program.arena.len() as u64, Kind::Buffer { paddr: 0 })?;
-                let destination = memory.pages.as_ref().unwrap().as_vaddr();
-                unsafe {
-                    core::ptr::copy_nonoverlapping(
-                        program.arena.as_ptr(),
-                        destination as *mut u8,
-                        program.arena.len(),
-                    );
-                }
-                arch::clean_dcache_to_poc_range(destination, program.arena.len());
+                memory
+                    .pages
+                    .as_ref()
+                    .ok_or("program arena has no private GPU pages")?
+                    .write(0, &program.arena)?;
                 let published = program.publish(memory.va as u64);
                 arenas.push(memory);
                 programs.push(published?);
@@ -1059,15 +1162,20 @@ impl Shared {
                 unreachable!()
             };
             let size = span.end - span.start;
-            let source = span.memory.pages.as_ref().unwrap().as_vaddr() + span.start;
-            arch::invalidate_dcache_to_poc_range(source, size);
-            unsafe {
-                core::ptr::copy_nonoverlapping(
-                    source as *const u8,
+            // SAFETY: the generic buffer is one contiguous kernel allocation
+            // covering every declared writable span of this buffer.
+            let destination = unsafe {
+                core::slice::from_raw_parts_mut(
                     (scarlet::vm::phys_to_virt(paddr) + span.start) as *mut u8,
                     size,
-                );
-            }
+                )
+            };
+            span.memory
+                .pages
+                .as_ref()
+                .ok_or(GpuBackendSubmitError::Rejected("buffer has no private GPU pages"))?
+                .read(span.start, destination)
+                .map_err(GpuBackendSubmitError::Rejected)?;
         }
         if trace {
             s.power.dma.as_ref().unwrap().report_completion();
@@ -1213,16 +1321,19 @@ impl GpuBackend for Backend {
             planes,
         })
     }
+    fn supports_segmented_image_backing(&self) -> bool {
+        // The generic backing is CPU staging only: GM20B never maps it for
+        // DMA, and transfers copy through BackingRuns extent by extent.
+        true
+    }
     fn create_image_with_layout(
         &self,
         create: GpuImageCreateInfo,
         layout: GpuBackendImageLayout,
         backing: GpuImageBackingInfo,
     ) -> Result<Arc<dyn GpuBackendImage>, &'static str> {
-        if self.plan_image(create)? != layout
-            || !backing.is_physically_contiguous()
-            || backing.allocation_size < layout.total_size
-        {
+        // Generic staging may be segmented: transfers walk its extents.
+        if self.plan_image(create)? != layout || backing.allocation_size < layout.total_size {
             return Err("GM20B image backing/layout mismatch");
         }
         let mut s = self.shared.state.lock();

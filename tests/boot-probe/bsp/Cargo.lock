@@ -266,7 +266,7 @@ dependencies = [
 [[package]]
 name = "scarlet"
 version = "1.0.1"
-source = "git+https://github.com/petitstrawberry/Scarlet?rev=1a0c72ddd39507c55f67d89a4be37ea1c5487e27#1a0c72ddd39507c55f67d89a4be37ea1c5487e27"
+source = "git+https://github.com/petitstrawberry/Scarlet?rev=bd73e22f51de4bd4f3c3b0317f65fd19bdd6569e#bd73e22f51de4bd4f3c3b0317f65fd19bdd6569e"
 dependencies = [
  "aes",
  "ccm",
@@ -284,7 +284,7 @@ dependencies = [
 [[package]]
 name = "scarlet-abi"
 version = "1.0.0"
-source = "git+https://github.com/petitstrawberry/Scarlet?rev=1a0c72ddd39507c55f67d89a4be37ea1c5487e27#1a0c72ddd39507c55f67d89a4be37ea1c5487e27"
+source = "git+https://github.com/petitstrawberry/Scarlet?rev=bd73e22f51de4bd4f3c3b0317f65fd19bdd6569e#bd73e22f51de4bd4f3c3b0317f65fd19bdd6569e"
 
 [[package]]
 name = "scarlet-modules"

@@ -8,7 +8,7 @@
 //! GPU addresses with bit 34 set select Tegra SMMU translation. This private
 //! address space only publishes PMM physical backing below that selector.
 
-use alloc::{collections::BTreeMap, sync::Arc};
+use alloc::{collections::BTreeMap, sync::Arc, vec::Vec};
 use scarlet::{arch, mem::page::ContiguousPages, time};
 use scarlet_driver_tegra210::delay_us;
 
@@ -90,6 +90,180 @@ pub(super) fn pages_aligned(
         return Err("GMMU aligned allocation overlaps Tegra IOMMU selector");
     }
     Ok(memory)
+}
+
+/// Physical extents behind one GPU object, mapped as one contiguous GPU VA
+/// range. The GMMU translates every 4 KiB page, so only DC scanout (which
+/// has no MMU) needs one physical extent. Linux nvgpu likewise backs GPU
+/// buffers with scatter-gather pages. Extents are bounded so a large object
+/// never depends on one large free buddy block.
+pub(super) struct GpuPages {
+    extents: Vec<ContiguousPages>,
+    /// Byte offset of each extent inside the object, for offset lookups.
+    starts: Vec<usize>,
+    bytes: usize,
+}
+
+impl GpuPages {
+    /// Preferred extent size: one 2 MiB buddy block, as the generic kernel
+    /// image backing uses.
+    const EXTENT_PAGES: usize = 512;
+
+    /// Allocate `count` pages whose extents all start on `alignment`.
+    ///
+    /// # Arguments
+    ///
+    /// * `count` - Non-zero number of 4 KiB pages.
+    /// * `alignment` - Power-of-two physical alignment, at least one page.
+    ///   Every extent but the last is a multiple of it, so GPU VA and physical
+    ///   addresses stay congruent modulo the alignment across extents.
+    /// * `contiguous` - Require one physical extent (DC scanout surfaces).
+    pub(super) fn allocate(
+        count: usize,
+        alignment: usize,
+        contiguous: bool,
+    ) -> Result<Self, &'static str> {
+        let alignment = alignment.max(PAGE);
+        let unit = alignment / PAGE;
+        if count == 0 || !alignment.is_power_of_two() {
+            return Err("invalid GMMU allocation geometry");
+        }
+        let mut pages = Self {
+            extents: Vec::new(),
+            starts: Vec::new(),
+            bytes: 0,
+        };
+        if contiguous {
+            pages.push(pages_aligned(count, alignment)?)?;
+            return Ok(pages);
+        }
+        let maximum = (Self::EXTENT_PAGES / unit).max(1) * unit;
+        let mut remaining = count;
+        while remaining != 0 {
+            let mut extent = remaining.min(maximum);
+            let memory = loop {
+                match pages_aligned(extent, alignment) {
+                    Ok(memory) => break memory,
+                    Err(error) if extent <= unit => return Err(error),
+                    // Fragmented memory: retry with a smaller buddy block.
+                    Err(_) => extent = (extent / 2 / unit).max(1) * unit,
+                }
+            };
+            remaining -= memory.len();
+            pages.push(memory)?;
+        }
+        Ok(pages)
+    }
+
+    fn push(&mut self, memory: ContiguousPages) -> Result<(), &'static str> {
+        self.extents
+            .try_reserve(1)
+            .and_then(|()| self.starts.try_reserve(1))
+            .map_err(|_| "GMMU extent metadata allocation failed")?;
+        self.starts.push(self.bytes);
+        self.bytes += memory.len() * PAGE;
+        self.extents.push(memory);
+        Ok(())
+    }
+
+    /// Physical address when the object is one extent, as DC scanout needs.
+    pub(super) fn contiguous_paddr(&self) -> Option<u64> {
+        match self.extents.as_slice() {
+            [only] => Some(only.as_paddr()),
+            _ => None,
+        }
+    }
+
+    pub(super) fn extents(&self) -> &[ContiguousPages] {
+        &self.extents
+    }
+
+    /// Kernel virtual address of `offset` and the bytes left in its extent.
+    pub(super) fn locate(&self, offset: usize) -> Option<(usize, usize)> {
+        if offset >= self.bytes {
+            return None;
+        }
+        let index = self.starts.partition_point(|&start| start <= offset) - 1;
+        let within = offset - self.starts[index];
+        let extent = &self.extents[index];
+        Some((extent.as_vaddr() + within, extent.len() * PAGE - within))
+    }
+
+    /// Visit the CPU-mapped runs covering `[offset, offset + len)` in order.
+    ///
+    /// # Arguments
+    ///
+    /// * `offset` - Byte offset inside the object.
+    /// * `len` - Number of bytes; the range must lie inside the object.
+    /// * `visit` - Called with each run's kernel virtual address and length.
+    pub(super) fn for_each_run(
+        &self,
+        offset: usize,
+        len: usize,
+        mut visit: impl FnMut(usize, usize),
+    ) -> Result<(), &'static str> {
+        if offset.checked_add(len).is_none_or(|end| end > self.bytes) {
+            return Err("GPU object access outside its allocation");
+        }
+        let mut index = self.starts.partition_point(|&start| start <= offset) - 1;
+        let (mut offset, mut remaining) = (offset, len);
+        while remaining != 0 {
+            let extent = &self.extents[index];
+            let within = offset - self.starts[index];
+            let run = (extent.len() * PAGE - within).min(remaining);
+            visit(extent.as_vaddr() + within, run);
+            offset += run;
+            remaining -= run;
+            index += 1;
+        }
+        Ok(())
+    }
+
+    /// Copy CPU bytes into the object and clean them to the point of coherency.
+    pub(super) fn write(&self, offset: usize, bytes: &[u8]) -> Result<(), &'static str> {
+        let mut copied = 0;
+        self.for_each_run(offset, bytes.len(), |address, run| {
+            // SAFETY: for_each_run bounds the run inside this owned extent.
+            unsafe {
+                core::ptr::copy_nonoverlapping(
+                    bytes.as_ptr().add(copied),
+                    address as *mut u8,
+                    run,
+                )
+            };
+            arch::clean_dcache_to_poc_range(address, run);
+            copied += run;
+        })
+    }
+
+    /// Invalidate stale CPU lines, then copy object bytes out.
+    pub(super) fn read(&self, offset: usize, bytes: &mut [u8]) -> Result<(), &'static str> {
+        let mut copied = 0;
+        let destination = bytes.as_mut_ptr();
+        self.for_each_run(offset, bytes.len(), |address, run| {
+            arch::invalidate_dcache_to_poc_range(address, run);
+            // SAFETY: for_each_run bounds the run inside this owned extent and
+            // the destination slice has room for every visited byte.
+            unsafe {
+                core::ptr::copy_nonoverlapping(address as *const u8, destination.add(copied), run)
+            };
+            copied += run;
+        })
+    }
+
+    /// Clean the whole object to the point of coherency.
+    pub(super) fn clean_all(&self) {
+        for extent in &self.extents {
+            clean(extent);
+        }
+    }
+
+    /// Invalidate the whole object from the CPU caches.
+    pub(super) fn invalidate_all(&self) {
+        for extent in &self.extents {
+            arch::invalidate_dcache_to_poc_range(extent.as_vaddr(), extent.len() * PAGE);
+        }
+    }
 }
 
 pub(super) fn store(memory: &ContiguousPages, word: usize, value: u32) {
@@ -248,10 +422,17 @@ impl Gmmu {
     pub(super) fn map_private_kind(
         &self,
         va: usize,
-        memory: &ContiguousPages,
+        memory: &GpuPages,
         kind: u8,
     ) -> Result<(), &'static str> {
-        self.map_private_with_cache(va, memory, true, kind)
+        // Extents follow each other in GPU VA; the caller publishes the whole
+        // range (or faults the device) only after every extent is mapped.
+        let mut offset = 0;
+        for extent in memory.extents() {
+            self.map_private_with_cache(va + offset, extent, true, kind)?;
+            offset += extent.len() * PAGE;
+        }
+        Ok(())
     }
 
     /// Map producer-owned pages. The caller retains their immutable lease in
@@ -378,7 +559,7 @@ impl Gmmu {
             self.map_private(va, mem)?;
         }
         let (tile_va, tile_memory) = self.graphics.as_ref().unwrap().tile_mapping();
-        self.map_private_kind(tile_va, tile_memory, 0xfe)?;
+        self.map_private_with_cache(tile_va, tile_memory, true, 0xfe)?;
         scarlet::println!(
             "gm20b: tiled proof VA={:#x} PTE={:#010x}/{:#010x}",
             tile_va,

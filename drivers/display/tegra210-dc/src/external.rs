@@ -36,6 +36,8 @@ const AUX1: u64 = 0x5404_0000;
 const DISCONNECTED: &str = "Switch dock display is disconnected";
 const RETRY_NS: u64 = 1_000_000_000;
 const HPD_SAMPLE_NS: u64 = 250_000_000;
+const PERSISTENT_FLIP_ERRORS: u32 = 3;
+const PERSISTENT_UNDERFLOWS: u32 = 60;
 
 struct Output {
     epoch: u64,
@@ -120,6 +122,14 @@ struct Hardware {
     pending_gpu: Option<GpuDisplayResource>,
     epoch: Option<u64>,
     failed: bool,
+    /// Consecutive flips that timed out or found an activation still pending.
+    flip_errors: u32,
+    /// Consecutive flips that saw a window FIFO underflow.
+    underflows: u32,
+    /// Underflowed flips since the worker last reported them.
+    underflow_total: u32,
+    /// A flip misbehaved: the worker checks the link on its next pass.
+    suspect: bool,
 }
 struct RouteOps<'a> {
     platform: &'a mut ExternalDpPlatform,
@@ -179,6 +189,9 @@ impl Hardware {
         self.front_gpu = None;
         self.pending_gpu = None;
         self.failed = false;
+        self.flip_errors = 0;
+        self.underflows = 0;
+        self.suspect = false;
         Ok(())
     }
 
@@ -199,7 +212,34 @@ impl Hardware {
             lanes: caps.lanes,
             enhanced: caps.enhanced,
         };
+        // Diagnostic: log the raw EDID, sink link caps and the mode ranking so
+        // a missing monitor mode can be traced to parsing or link capacity.
+        for (n, block) in edid.chunks(128).enumerate() {
+            for (row, line) in block.chunks(32).enumerate() {
+                let mut hex = alloc::string::String::with_capacity(64);
+                for b in line {
+                    let _ = core::fmt::Write::write_fmt(&mut hex, format_args!("{:02x}", b));
+                }
+                scarlet::println!("tegra-dock: edid[{}:{:02x}] {}", n, row * 32, hex);
+            }
+        }
+        scarlet::println!(
+            "tegra-dock: sink dpcd rev={:#x} max-rate={:#x} lanes={} enhanced={}",
+            caps.rev,
+            caps.rate,
+            caps.lanes,
+            caps.enhanced
+        );
         let mut modes = head::monitor_modes(&edid)?;
+        for t in &modes {
+            scarlet::println!(
+                "tegra-dock: edid mode {}x{} {}kHz fits-link={}",
+                t.width,
+                t.height,
+                t.clock_khz,
+                max_link.transfer_unit(t).is_some()
+            );
+        }
         modes.retain(|t| max_link.transfer_unit(t).is_some());
         if modes.is_empty() {
             return Err("no advertised timing fits the dock link");
@@ -264,6 +304,13 @@ impl Hardware {
                     return Ok(());
                 }
                 Err(err) => {
+                    scarlet::println!(
+                        "tegra-dock: mode {}x{} {}kHz failed: {}",
+                        t.width,
+                        t.height,
+                        t.clock_khz,
+                        err
+                    );
                     failure = err;
                     self.stop()?;
                 }
@@ -314,9 +361,11 @@ impl Hardware {
                 return Ok(());
             }
             if self.epoch == Some(route.epoch) {
-                if !event || self.link_alive() {
+                let check = event || core::mem::take(&mut self.suspect);
+                if !check || self.link_alive() {
                     return Ok(());
                 }
+                scarlet::println!("tegra-dock: link lost; retraining");
                 self.stop()?;
                 self.prepare_aux(route.epoch)?;
             }
@@ -344,14 +393,49 @@ impl Hardware {
     }
     fn flip(&mut self, t: Timing, p: Plane) -> Result<(), &'static str> {
         arch::io_mb();
-        if let Err(e) = self.head.flip(t, p.address, p.pitch, 12, p.kind) {
-            self.failed = true;
-            withdraw();
-            dock::wake_worker();
-            return Err(e);
+        match self.head.flip(t, p.address, p.pitch, 12, p.kind) {
+            Ok(underflow) => {
+                self.flip_errors = 0;
+                if underflow {
+                    self.underflows += 1;
+                    self.underflow_total = self.underflow_total.saturating_add(1);
+                    if self.underflows == 1 {
+                        self.suspect = true;
+                        dock::wake_worker();
+                    }
+                } else {
+                    self.underflows = 0;
+                }
+                self.front_gpu = self.pending_gpu.take();
+                // Underflow on every frame for about a second is not a glitch.
+                if self.underflows >= PERSISTENT_UNDERFLOWS {
+                    return Err(self.fail("DC1 window A FIFO underflows persist"));
+                }
+                Ok(())
+            }
+            Err(e) => {
+                // One late FRAME_END or a still-pending activation drops this
+                // frame only; the armed state retires on a later vblank. Have
+                // the worker verify the link, and tear down only if flips keep
+                // failing. Withdrawing at once makes SWS detach and rebuild
+                // every output, which blanks the internal panel too.
+                self.pending_gpu = None;
+                self.flip_errors += 1;
+                if self.flip_errors >= PERSISTENT_FLIP_ERRORS {
+                    return Err(self.fail(e));
+                }
+                self.suspect = true;
+                dock::wake_worker();
+                Err(e)
+            }
         }
-        self.front_gpu = self.pending_gpu.take();
-        Ok(())
+    }
+    fn fail(&mut self, e: &'static str) -> &'static str {
+        scarlet::println!("tegra-dock: {}; resetting output", e);
+        self.failed = true;
+        withdraw();
+        dock::wake_worker();
+        e
     }
 }
 pub fn present_cpu(s: &Surface) -> Result<(), &'static str> {
@@ -395,11 +479,15 @@ fn worker() {
             );
             last_epoch = Some(route.epoch);
         }
-        let result = HARDWARE
-            .lock()
-            .as_mut()
-            .unwrap()
-            .update(route, last != Some(route.sequence));
+        let (result, underflows) = {
+            let mut guard = HARDWARE.lock();
+            let hw = guard.as_mut().unwrap();
+            let result = hw.update(route, last != Some(route.sequence));
+            (result, core::mem::take(&mut hw.underflow_total))
+        };
+        if underflows != 0 {
+            scarlet::println!("tegra-dock: {} flips saw DC1 FIFO underflow", underflows);
+        }
         let retry = match result {
             Err(err) => {
                 if reported != Some((route.epoch, err)) {
@@ -453,6 +541,10 @@ pub fn probe(device: &PlatformDeviceInfo) -> Result<(), &'static str> {
         pending_gpu: None,
         epoch: None,
         failed: false,
+        flip_errors: 0,
+        underflows: 0,
+        underflow_total: 0,
+        suspect: false,
     });
     drop(guard);
     let task = scarlet::task::new_kernel_task("tegra210-dock".into(), 1, worker);

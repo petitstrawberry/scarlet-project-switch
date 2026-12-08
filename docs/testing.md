@@ -111,7 +111,15 @@ packages with the same verifier used by the kernel. They also compare generated
 headers, reject unauthorized instructions and exercise image layout bounds.
 The build writes an ELF audit beside the driver in `.scarlet/sgfx-maxwell/`.
 Check native client dependency trees for the SGFX loader and absence of the
-static Maxwell implementation. The kernel's startup probes perform physical
+static Maxwell implementation.
+
+Userspace packages build with plain Cargo for `aarch64-unknown-scarlet`. The
+Scarlet toolchain keeps `/bin/scarlet-ld`'s `dlopen`, `dlsym`, `dlclose`,
+`dlerror` and `environ` as dynamic imports and fails the link on any other
+unresolved symbol. Applications neither link the Maxwell driver nor suppress
+unresolved symbols. `projects/aarch64-switch-l4t/userspace.toml` holds only
+compile-time flags; pass it with `--config` to build a package outside an image
+exactly as the image does. The kernel's startup probes perform physical
 draw/readback checks; those require a GM20B hardware run.
 The dynamic smoke test boots a native client on QEMU Cortex-A57, loads the
 actual audited driver through `scarlet-ld`, negotiates its ABI tables and

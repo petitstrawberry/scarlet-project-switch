@@ -8,7 +8,7 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
-    scarlet-rust-toolchain.url = "github:petitstrawberry/scarlet-rust-nix/3c23906c35053e28d56f3aa9b1d29142535ffab7";
+    scarlet-rust-toolchain.url = "github:petitstrawberry/scarlet-rust-nix/23eddebf54975a4f962c32c2e4fc51f8f2182c1b";
     scarlet-sdk = {
       url = "github:petitstrawberry/scarlet-sdk/d3364d1983d00c06daa6d7c26f298b9d7b9f317a";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -21,7 +21,7 @@
     llvm-libc-src.follows = "scarlet-sdk/llvm-src";
     rust-overlay.follows = "scarlet-rust-toolchain/rust-overlay";
     switchvisor-src = {
-      url = "github:petitstrawberry/switchvisor/8d2bc1db0dc858fb0b253540397e8105f137cba5";
+      url = "github:petitstrawberry/switchvisor/a8bb4a27a2b65bdc6c1691d027a736a7e72990e8";
       flake = false;
     };
   };
@@ -57,7 +57,6 @@
             pname = "switchvisor";
             version = "0.1.0-${builtins.substring 0 7 (switchvisor-src.rev or "local")}";
             src = switchvisor-src;
-            patches = [ ./patches/switchvisor-pcie-phy.patch ];
             cargoLock.lockFile = "${switchvisor-src}/Cargo.lock";
             cargoBuildFlags = [ "-p" "switchvisorctl" "-p" "switchvisor-tool" ];
             cargoTestFlags = [ "--workspace" ];
@@ -73,13 +72,14 @@
               for profile in uart control net; do
                 dtc -@ -I dts -O dtb -o usb-$profile.dtbo config/tegra210-usb-$profile.dts
               done
+              dtc -@ -I dts -O dtb -o switchvisor-control.dtbo scarlet/switchvisor-control.dts
             '';
             postCheck = ''
               python3 scripts/check-el2-isa.py target/aarch64-unknown-none-softfloat/release/switchvisor
             '';
             postInstall = ''
               mkdir -p "$out/share/switchvisor"
-              install -m644 bootstrap.raw usb-*.dtbo "$out/share/switchvisor/"
+              install -m644 bootstrap.raw usb-*.dtbo switchvisor-control.dtbo "$out/share/switchvisor/"
               cp ${pkgs.writeText "switchvisor-source.json" (builtins.toJSON {
                 git = "https://github.com/petitstrawberry/switchvisor";
                 rev = switchvisor-src.rev or null;
