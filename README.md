@@ -67,17 +67,18 @@ input supplies the Scarlet source and the userspace those bundles use; its
 revision must be the one `projects/aarch64-switch-l4t/scarlet.toml` pins, so
 the kernel and the userspace come from one Scarlet.
 
-The radio firmware cannot be fetched. After importing it as above, add each
-pinned file to the store once:
-
 ```sh
-for file in projects/aarch64-switch-l4t/firmware/{wifi,bluetooth}/*; do
-  nix store add-file "$file"
-done
 nix build .#scarlet-kernel-switch
 nix build .#scarlet-initramfs-switch
 nix build .#scarlet-rootfs-switch
 ```
+
+Nix needs no imported firmware. It fetches the radio firmware from the
+Switchroot sources the Noble image packages it from: the Wi-Fi firmware and
+Bluetooth patch in Intel HEX from the Switchroot kernel (distributed under
+Cypress's permission in its `firmware/WHENCE`), and the board NVRAM from
+`switch-l4t-configs`. Each file must match the pin in `wifi-firmware.json` or
+`bluetooth-firmware.json`.
 
 The GM20B firmware is fetched from NVIDIA's pinned linux-firmware revision.
 L4T packaging (`tools/package-l4t.sh`) and the Switchvisor distribution

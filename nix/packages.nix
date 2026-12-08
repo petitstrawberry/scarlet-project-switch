@@ -226,31 +226,59 @@ let
     cargoConfigs = [ cargoConfig ];
   };
 
-  # The radio firmware is imported from a user-provided Switchroot archive
-  # and cannot be fetched. Add each pinned file to the store once with
-  # `nix store add-file projects/aarch64-switch-l4t/firmware/<radio>/<name>`.
+  # The radio firmware, from the Switchroot sources the Noble image packages
+  # it from; each file is checked against the pin in <radio>-firmware.json.
+  #
+  # The Wi-Fi firmware and the Bluetooth patch are in the Switchroot kernel
+  # (the 5.1.2 revision docs/input.md references) in Intel HEX, distributed
+  # under Cypress's permission in its firmware/WHENCE.
+  switchrootKernel = "https://raw.githubusercontent.com/CTCaer/switch-l4t-kernel-4.9/2d0059fd3167a8df756de2aa0489d4aa70a9fc15";
+  ihex =
+    file: hash:
+    pkgs.fetchurl {
+      url = "${switchrootKernel}/firmware/brcm/${file}.ihex";
+      inherit hash;
+    };
+  radioSources = {
+    "brcmfmac4356A3-pcie.bin" = {
+      source = ihex "brcmfmac4356A3-pcie.bin" "sha256-2ryKm+dStvj7DqbKCNXzbK/WsaMLic2n1yFkTV7XTjw=";
+      convert = "python3 ${./ihex-to-bin.py} $source $out";
+    };
+    "BCM4356A3.hcd" = {
+      source = ihex "BCM4356A3.hcd" "sha256-OjZMO9CJOs2GTjFaWB/uJ7NvLV8H1GcfGOlqO/AeL2Y=";
+      convert = "python3 ${./ihex-to-bin.py} $source $out";
+    };
+    # The board's NVRAM from switch-l4t-configs (Unlicense). The Noble image
+    # has Broadcom's placeholder MAC in it, this file zeros; the driver
+    # replaces the line with the device tree's address either way.
+    "brcmfmac4356A3-pcie.txt" = {
+      source = pkgs.fetchurl {
+        url = "https://gitlab.com/switchroot/switch-l4t-configs/-/raw/bead5330ef2ae2e37d9f321bf6063cee8f2082f5/switch-wireless-nvram/brcmfmac4356-pcie.txt";
+        hash = "sha256-4pkeNMjmQkzbAcpIOvSf4bw10xf1UqOQ6ZjTQCrsdio=";
+      };
+      convert = "sed 's/^macaddr=00:00:00:00:00:00$/macaddr=00:90:4c:1a:a0:01/' $source > $out";
+    };
+  };
   radioFirmware =
     radio:
     let
       pins = lib.importJSON (root + "${projectDir}/${radio}-firmware.json");
-      # requireFile without its unfree marking: the files are never fetched
-      # or published here, only taken from the user's own store.
+      # The pin is the output hash, so a file that differs from the pinned
+      # one fails to build.
       files = lib.mapAttrs (
         name: pin:
+        let
+          spec = radioSources.${name} or (throw "no source for the pinned ${radio} firmware ${name}");
+        in
         pkgs.runCommand name
           {
+            inherit (spec) source;
+            nativeBuildInputs = [ pkgs.python3 ];
             outputHashMode = "flat";
             outputHashAlgo = "sha256";
             outputHash = pin.sha256;
           }
-          ''
-            cat >&2 <<'EOF'
-            ${name} is ${radio} firmware imported from ${pins.source}.
-            Import it as docs/wireless.md describes, then add it to the store:
-              nix store add-file projects/aarch64-switch-l4t/firmware/${radio}/${name}
-            EOF
-            exit 1
-          ''
+          spec.convert
       ) pins.files;
     in
     # Regular files, as the image copies them.
@@ -398,6 +426,8 @@ in
   video-player-tegra = videoPlayer;
   swvctl = swvctl;
   switch-gm20b-firmware = gpuFirmware;
+  switch-wifi-firmware = radioFirmware "wifi";
+  switch-bluetooth-firmware = radioFirmware "bluetooth";
 
   # The initramfs tools/package-l4t.sh packages with the kernel for L4T.
   scarlet-initramfs-switch = image {
