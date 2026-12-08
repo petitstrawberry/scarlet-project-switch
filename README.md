@@ -55,9 +55,7 @@ responded to input from the wireless controller. [Bluetooth bring-up](docs/input
 ### Build with Nix
 
 The kernel, initramfs and root filesystem are also derivations of this flake.
-They are not built yet: the vendored crate hashes of the kernel and this
-project's packages are still `lib.fakeHash`, so the first build reports each
-real hash to fill in `nix/packages.nix`.
+They build, but no Nix-built image has been booted on hardware yet.
 The kernel is scarlet-sdk's `lib.mkKernel` over this BSP and its driver
 modules; the images are `lib.mkImage` over
 `projects/aarch64-switch-l4t/artifact-aarch64/scarlet.toml`, which composes

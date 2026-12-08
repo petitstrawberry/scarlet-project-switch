@@ -80,15 +80,26 @@ let
         inherit pkgs;
         name = "scarlet-kernel-${project}";
         lockFile = "${src}${projectDir}/bsp/Cargo.lock";
-        hash = lib.fakeHash;
+        hash = "sha256-iDP0r/4FSlxm09/rEsBT5JbTYCybKDP2SHxvKwYV0CA=";
       };
+      # The kernel is bound to the Scarlet input by path while the drivers
+      # name it by Git revision; without this Cargo would build both.
+      cargoConfig = pkgs.runCommand "scarlet-kernel-${project}-cargo-config" { } ''
+        cat ${vendor}/.cargo/config.toml > $out
+        cat >> $out <<EOF
+
+        [patch."https://github.com/petitstrawberry/Scarlet"]
+        scarlet = { path = "${scarlet}/kernel" }
+        scarlet-abi = { path = "${scarlet}/user/lib/scarlet-abi" }
+        EOF
+      '';
     in
     scarlet-sdk.lib.mkKernel {
       inherit pkgs sdk toolchain;
       name = "scarlet-kernel-${project}";
       project = "${src}${projectDir}";
       target = "${src}${projectDir}/bsp/targets/aarch64-switch-none-elf.json";
-      cargoConfig = "${vendor}/.cargo/config.toml";
+      inherit cargoConfig;
       cargoLock = "${src}${projectDir}/bsp/Cargo.lock";
       bindings = scarletBinding;
     };
@@ -118,7 +129,6 @@ let
         target = triple;
         dir = "userspace/${dir}";
         lockFile = "userspace/${dir}/Cargo.lock";
-        cargoHash = lib.fakeHash;
         cargoConfigs = [ cargoConfig ];
         env = buildEnv;
       }
@@ -135,6 +145,7 @@ let
     crate "sgfx-backend-scarlet-maxwell-plugin" {
       name = "sgfx-backend-scarlet-maxwell-plugin-${arch}";
       package = "sgfx-backend-scarlet-maxwell-plugin";
+      cargoHash = "sha256-Al/VRud8y0SRQIt50yazvXO9bcyLXP6B0T6/cvn9+u4=";
       libraries = [ "sgfx_scarlet_maxwell" ];
       # The packaged Scarlet std has native objects without LLVM bitcode, so
       # the driver links without cross-crate LTO.
@@ -170,12 +181,14 @@ let
   joycond = crate "joycond" {
     name = "joycond-${arch}";
     package = "joycond";
+    cargoHash = "sha256-W3WwfgXPiJOQmsEqGKQetyZonOOqfZmgwKzlMshPYyA=";
     bins = [ "joycond" ];
   };
 
   joyconManager = crate "joycon-manager" {
     name = "joycon-manager-${arch}";
     package = "joycon-manager";
+    cargoHash = "sha256-Nj1cGL4nDyedSzBRCPaNHqvpMdaopeXx2x3LPks6nPE=";
     bins = [ "joycon-manager" ];
   };
 
@@ -219,7 +232,7 @@ let
     target = triple;
     dir = "scarlet";
     lockFile = "scarlet/Cargo.lock";
-    cargoHash = lib.fakeHash;
+    cargoHash = "sha256-nOuBMQu/kFArir3a0WzO4FhshUNiD4HAFC2iNBuFq5A=";
     package = "scarlet-switchvisor";
     features = [ "cli" ];
     bins = [ "swvctl" ];
