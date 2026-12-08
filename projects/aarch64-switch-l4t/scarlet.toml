@@ -45,12 +45,12 @@ path = "bundles/sgfx-maxwell.toml"
 
 [[images.initramfs.layers]]
 kind = "bundle"
-source = { git = "https://github.com/petitstrawberry/Scarlet", rev = "1a0c72ddd39507c55f67d89a4be37ea1c5487e27" }
+source = { git = "https://github.com/petitstrawberry/Scarlet", rev = "874480500eed888894beb1133311fd5612b2aaa8" }
 subdir = "bundles/base"
 
 [[images.initramfs.layers]]
 kind = "bundle"
-source = { git = "https://github.com/petitstrawberry/Scarlet", rev = "1a0c72ddd39507c55f67d89a4be37ea1c5487e27" }
+source = { git = "https://github.com/petitstrawberry/Scarlet", rev = "874480500eed888894beb1133311fd5612b2aaa8" }
 subdir = "bundles/cli-utils"
 
 [[images.initramfs.layers]]
@@ -60,12 +60,12 @@ subdir = "scarlet"
 
 [[images.initramfs.layers]]
 kind = "bundle"
-source = { git = "https://github.com/petitstrawberry/Scarlet", rev = "1a0c72ddd39507c55f67d89a4be37ea1c5487e27" }
+source = { git = "https://github.com/petitstrawberry/Scarlet", rev = "874480500eed888894beb1133311fd5612b2aaa8" }
 subdir = "bundles/wireless"
 
 [[images.initramfs.layers]]
 kind = "bundle"
-source = { git = "https://github.com/petitstrawberry/Scarlet", rev = "1a0c72ddd39507c55f67d89a4be37ea1c5487e27" }
+source = { git = "https://github.com/petitstrawberry/Scarlet", rev = "874480500eed888894beb1133311fd5612b2aaa8" }
 subdir = "bundles/bluetooth"
 
 [[images.initramfs.layers]]
@@ -104,8 +104,18 @@ path = "bundles/sgfx-maxwell.toml"
 
 [[images.rootfs.layers]]
 kind = "bundle"
-source = { git = "https://github.com/petitstrawberry/Scarlet", rev = "1a0c72ddd39507c55f67d89a4be37ea1c5487e27" }
+source = { git = "https://github.com/petitstrawberry/Scarlet", rev = "874480500eed888894beb1133311fd5612b2aaa8" }
 subdir = "bundles/full"
+
+# Vellum with GPU-tiled PDF pages (bundles/full still pins 8f3ff96).
+# Replaces /bin/vellum from the desktop bundle; drop once Scarlet's desktop
+# bundle pins this or a later revision.
+[[images.rootfs.layers]]
+kind = "cargo"
+source = { git = "https://github.com/petitstrawberry/vellum", rev = "d41d959682bda9a0d6f012af5ba0faace126262a" }
+package = "vellum"
+bin = "vellum"
+to = "/bin/vellum"
 
 [[images.rootfs.layers]]
 kind = "bundle"

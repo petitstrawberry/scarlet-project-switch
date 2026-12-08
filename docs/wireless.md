@@ -123,9 +123,8 @@ provider requires an explicit DT handoff change as well as MMIO ownership.
 The development monitor installed for these trials adds a narrowly scoped
 PCIe PHY ownership contract: masked lane-0 mux and auxiliary-clamp fields,
 P0 PLL registers and lane-0 analog controls. Host tests and the monitor's EL2
-QEMU UART smoke pass; other USB fields retain EL2 ownership. This local monitor
-change is applied by the project's Switchvisor Nix derivation as
-`patches/switchvisor-pcie-phy.patch` on top of its pinned source revision.
+QEMU UART smoke pass; other USB fields retain EL2 ownership. Switchvisor
+carries this contract upstream since the revision the project pins.
 Account for shared PLLE/P0 sequencing and lane selection while
 retaining EL2 ownership of USB2/XUDC. Do not expose the entire PADCTL page or
 enable the guest XUSB host merely to reach the PCIe PHY. Keep inherited PHY

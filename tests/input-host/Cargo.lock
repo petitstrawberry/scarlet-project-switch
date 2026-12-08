@@ -12,4 +12,4 @@ dependencies = [
 [[package]]
 name = "sws-protocol"
 version = "1.0.0"
-source = "git+https://github.com/petitstrawberry/Scarlet?rev=1a0c72ddd39507c55f67d89a4be37ea1c5487e27#1a0c72ddd39507c55f67d89a4be37ea1c5487e27"
+source = "git+https://github.com/petitstrawberry/Scarlet?rev=874480500eed888894beb1133311fd5612b2aaa8#874480500eed888894beb1133311fd5612b2aaa8"
