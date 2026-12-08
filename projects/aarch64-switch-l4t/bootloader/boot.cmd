@@ -127,7 +127,22 @@ fdt rm /host1x/dc@54200000 pinctrl-3
 fdt rm /host1x/dc@54200000 pinctrl-4
 fdt rm /host1x/dc@54200000 pinctrl-5
 # Hekate passes the same boot parameters to Switchvisor and Noble U-Boot.
-if test "${scarlet_switchvisor}" != 1 -o "${switchvisor_mode}" = loader; then
+# Switchvisor stays resident unless the entry selects loader mode.
+setenv scarlet_switchvisor_resident 0
+if test "${scarlet_switchvisor}" = 1; then
+    if test "${switchvisor_mode}" != loader; then
+        setenv scarlet_switchvisor_resident 1
+    fi
+fi
+# switchvisor_usb=off keeps Switchvisor resident but leaves USB-C, and with it
+# the dock's DisplayPort, to Scarlet. Otherwise a resident Switchvisor owns USB.
+setenv scarlet_physical_usb 1
+if test "${scarlet_switchvisor_resident}" = 1; then
+    if test "${switchvisor_usb}" != off; then
+        setenv scarlet_physical_usb 0
+    fi
+fi
+if test "${scarlet_physical_usb}" = 1; then
     fdt set /host1x/dc@54200000 scarlet,dock-display <1>
     fdt set /host1x/dc@54240000 scarlet,dock-display <1>
     fdt set /host1x/dc@54240000 status okay
@@ -147,23 +162,6 @@ if test "${scarlet_switchvisor}" != 1 -o "${switchvisor_mode}" = loader; then
     fdt set /i2c@7000c000/bm92t@18 scarlet,usb-host
 else
     fdt set /host1x/dc@54240000 status disabled
-    if test "${scarlet_switchvisor_control}" = 1; then
-        if load mmc ${devnum}:${distro_bootpart} 0x8c000000 ${boot_dir}/switchvisor-control.dtbo; then
-            fdt addr ${fdtraddr}
-            fdt resize 8192
-            if fdt apply 0x8c000000; then
-                echo Switchvisor guest control enabled
-            else
-                echoe Switchvisor control overlay failed
-                sleep 3
-                reset
-            fi
-        else
-            echoe Switchvisor control overlay read failed
-            sleep 3
-            reset
-        fi
-    fi
     if test "${scarlet_switchvisor_net}" = 1; then
         if load mmc ${devnum}:${distro_bootpart} 0x8c000000 ${boot_dir}/usb-net.dtbo; then
             fdt addr ${fdtraddr}
@@ -197,16 +195,37 @@ else
         reset
     fi
 fi
+# Hypercall control needs only a resident Switchvisor, with or without USB.
+if test "${scarlet_switchvisor_resident}" = 1; then
+    if test "${scarlet_switchvisor_control}" = 1; then
+        if load mmc ${devnum}:${distro_bootpart} 0x8c000000 ${boot_dir}/switchvisor-control.dtbo; then
+            fdt addr ${fdtraddr}
+            fdt resize 8192
+            if fdt apply 0x8c000000; then
+                echo Switchvisor guest control enabled
+            else
+                echoe Switchvisor control overlay failed
+                sleep 3
+                reset
+            fi
+        else
+            echoe Switchvisor control overlay read failed
+            sleep 3
+            reset
+        fi
+    fi
+fi
 setenv bootargs "init=/init maxcpus=4 scarlet.switch=1"
 if test "${scarlet_initramfs_dev}" = 1; then
     echo Scarlet development root stays in initramfs
 else
     setenv bootargs "${bootargs} root=/dev/mmcblk0p4 rootfstype=ext2 rootwait"
 fi
-# The USB debug entry runs an interactive login on tty0. Keep PID 1 on the
-# same default console as the ordinary Scarlet distribution for this entry.
-# The screen-only entry still suppresses service-manager output on its TTY.
-if test "${scarlet_switchvisor}" != 1; then
+# With Switchvisor's virtual UART, tty0 is that UART and runs an interactive
+# login; keep PID 1 on it like the ordinary Scarlet distribution. Without it
+# (direct SD entry, loader mode or switchvisor_usb=off) tty0 is the screen,
+# so suppress service-manager output there as the screen-only entry does.
+if test "${scarlet_physical_usb}" = 1; then
     setenv bootargs "${bootargs} init.console=/dev/null"
 fi
 if test "${scarlet_keep_bootcon}" = 1; then

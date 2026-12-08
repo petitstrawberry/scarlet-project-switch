@@ -130,7 +130,7 @@ class SwitchvisorPackageTests(unittest.TestCase):
         self.assertEqual(script_size, len(data) - 72)
         return data[72:].decode()
 
-    def execute_script(self, script, prefix, fail_load="", fail_overlay=False, mode=None):
+    def execute_script(self, script, prefix, fail_load="", fail_overlay=False, mode=None, usb=None):
         # Execute the script's shell control flow with firmware commands stubbed.
         # FDT <cells> are U-Boot syntax; quote them for the host shell. This does
         # not emulate U-Boot, storage hardware, or the actual DTB transformations.
@@ -150,6 +150,8 @@ bootm() { printf 'BOOT %s\nARGS %s\n' "$*" "$bootargs"; exit 0; }
                "FAIL_OVERLAY": str(int(fail_overlay))}
         if mode is not None:
             env["switchvisor_mode"] = mode
+        if usb is not None:
+            env["switchvisor_usb"] = usb
         return subprocess.run(["/bin/sh"], input=harness + script, env=env,
                               text=True, capture_output=True)
 
@@ -187,7 +189,7 @@ bootm() { printf 'BOOT %s\nARGS %s\n' "$*" "$bootargs"; exit 0; }
         self.assertNotIn("FDT apply ", result.stdout)
         self.assertIn("init.console=/dev/null", result.stdout)
 
-    def assert_device_branch(self, output, physical):
+    def assert_device_branch(self, output, physical, control=False):
         for dc in ("54200000", "54240000"):
             self.assertEqual(f"FDT set /host1x/dc@{dc} scarlet,dock-display <1>" in output, physical)
         for prop in ["pinctrl-names", *(f"pinctrl-{i}" for i in range(6))]:
@@ -195,9 +197,40 @@ bootm() { printf 'BOOT %s\nARGS %s\n' "$*" "$bootargs"; exit 0; }
         self.assertIn("FDT set /host1x/dc@54240000 status " + ("okay" if physical else "disabled"), output)
         for node in ("/xusb@70090000", "/i2c@7000c000/bm92t@18"):
             self.assertEqual(f"FDT set {node} scarlet,usb-host\n" in output, physical)
-        if physical:
+        if physical and not control:
             self.assertNotIn("FDT apply ", output)
             self.assertNotIn(".dtbo", output)
+        if control:
+            self.assertIn("switchvisor-control.dtbo", output)
+            self.assertNotIn("usb-uart.dtbo", output)
+            self.assertNotIn("usb-net.dtbo", output)
+            self.assertEqual(output.count("FDT apply "), 1)
+
+    def test_usb_off_keeps_switchvisor_resident_and_gives_usb_c_to_scarlet(self):
+        for directory in (self.dist, self.dev_dist):
+            (directory / "switchvisor-control.dtbo").write_bytes(b"control")
+        self.invoke()
+        ini = (self.output / package.ENTRY_FILE).read_text()
+        self.assertIn("id=SCR-SWN\nswitchvisor_usb=off\n", ini)
+        self.assertEqual(ini.count(f"boot_prefixes=/{package.BOOT_DIRECTORY}/\n"), 2)
+        script = self.script()
+        for mode in (None, "hypervisor"):
+            with self.subTest(mode=mode):
+                result = self.execute_script(script, "/" + package.BOOT_DIRECTORY, mode=mode, usb="off")
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assert_device_branch(result.stdout, True, control=True)
+                # No virtual UART: tty0 is the screen, as in the direct SD entry.
+                self.assertIn("init.console=/dev/null", result.stdout)
+        # Loader mode leaves no monitor to call, so no control device either.
+        result = self.execute_script(script, "/" + package.BOOT_DIRECTORY, mode="loader", usb="off")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_device_branch(result.stdout, True)
+        # switchvisor_usb=on is the packaged default: EL2 keeps USB.
+        result = self.execute_script(script, "/" + package.BOOT_DIRECTORY, usb="on")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_device_branch(result.stdout, False)
+        self.assertNotIn("init.console=/dev/null", result.stdout)
+        self.assertIn("switchvisor-control.dtbo", result.stdout)
 
     def test_existing_entries_select_physical_usb_from_the_boot_parameter(self):
         self.invoke()
