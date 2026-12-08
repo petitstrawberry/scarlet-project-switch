@@ -16,3 +16,6 @@ __pycache__/
 /projects/aarch64-switch-l4t/firmware/bootstack/
 /projects/aarch64-switch-l4t/firmware/wifi/
 /projects/aarch64-switch-l4t/firmware/bluetooth/
+
+# Local device credentials (Switch SSH key etc.); never commit.
+/.secrets/
