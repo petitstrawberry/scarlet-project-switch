@@ -52,6 +52,39 @@ right Joy-Con paired over Bluetooth, established an encrypted connection,
 and appeared as `/dev/gamepad1` alongside the attached rails. The UI
 responded to input from the wireless controller. [Bluetooth bring-up](docs/input.md#bluetooth-on-odin)
 
+### Build with Nix
+
+The kernel, initramfs and root filesystem are also derivations of this flake.
+They are not built yet: the vendored crate hashes of the kernel and this
+project's packages are still `lib.fakeHash`, so the first build reports each
+real hash to fill in `nix/packages.nix`.
+The kernel is scarlet-sdk's `lib.mkKernel` over this BSP and its driver
+modules; the images are `lib.mkImage` over
+`projects/aarch64-switch-l4t/artifact-aarch64/scarlet.toml`, which composes
+Scarlet's artifact bundles with this project's
+(`projects/aarch64-switch-l4t/bundles/artifact-aarch64/`). The `scarlet` flake
+input supplies the Scarlet source and the userspace those bundles use; its
+revision must be the one `projects/aarch64-switch-l4t/scarlet.toml` pins, so
+the kernel and the userspace come from one Scarlet.
+
+The radio firmware cannot be fetched. After importing it as above, add each
+pinned file to the store once:
+
+```sh
+for file in projects/aarch64-switch-l4t/firmware/{wifi,bluetooth}/*; do
+  nix store add-file "$file"
+done
+nix build .#scarlet-kernel-switch
+nix build .#scarlet-initramfs-switch
+nix build .#scarlet-rootfs-switch
+```
+
+The GM20B firmware is fetched from NVIDIA's pinned linux-firmware revision.
+L4T packaging (`tools/package-l4t.sh`) and the Switchvisor distribution
+combine the kernel and initramfs with the imported Noble boot stack and still
+run outside Nix. Keep the artifact manifest and bundles in step with
+`scarlet.toml` and the legacy bundles while the cargo-scarlet build remains.
+
 ## Install and boot
 
 Prepare the [SD root filesystem](docs/storage.md#root-filesystem) before

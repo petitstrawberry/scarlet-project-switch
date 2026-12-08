@@ -1,0 +1,11 @@
+# For Nix (nix/packages.nix); keep in step with the legacy bundle in ../
+# ../joycon.toml
+[[layers]]
+kind = "copy"
+source = "input:switch/joycond"
+to = "/bin/joycond"
+
+[[layers]]
+kind = "copy"
+source = "../../../../userspace/joycond/stemd.toml"
+to = "/etc/stemd.d/services/21-joycond.toml"
