@@ -257,28 +257,6 @@ class BuildTests(unittest.TestCase):
         self.assertFalse(install.exists())
         self.assertFalse((self.project / ".scarlet/sgfx-maxwell" / builder.LIBRARY).exists())
 
-    def test_bundle_passes_the_staging_directory_from_project_cwd(self):
-        bundle = ROOT / "projects/aarch64-switch-l4t/bundles/sgfx-maxwell.toml"
-        layer, = tomllib.loads(bundle.read_text())["layers"]
-        self.assertEqual(layer["kind"], "script")
-        self.assertEqual(layer["to"], "/lib/sgfx")
-        self.assertNotIn("output", layer)
-        wrapper = (bundle.parent / layer["source"]).resolve()
-        fake_bin = self.root / "fake-bin"
-        fake_bin.mkdir()
-        record = self.root / "arguments"
-        python = fake_bin / "python3"
-        python.write_text('#!/bin/sh\nprintf "%s\\n" "$PWD" "$@" > "$SGFX_TEST_RECORD"\n')
-        python.chmod(0o755)
-        self.project.mkdir()
-        install = self.root / "initramfs staging/lib/sgfx"
-        env = os.environ | {"PATH": f"{fake_bin}:{os.environ['PATH']}", "SGFX_TEST_RECORD": str(record)}
-        subprocess.run(["sh", str(wrapper), str(install)], cwd=self.project, env=env, check=True)
-        self.assertEqual(record.read_text().splitlines(), [
-            str(self.project), str(ROOT / "scripts/build-sgfx-maxwell.py"),
-            "--project", str(self.project), "--install-dir", str(install),
-        ])
-
 
 if __name__ == "__main__":
     unittest.main()

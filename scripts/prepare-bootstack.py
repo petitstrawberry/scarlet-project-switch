@@ -1,10 +1,16 @@
 #!/usr/bin/env python3
-"""Import the inspected Noble boot files into local generated state."""
+"""Import the inspected Noble boot files into the Nix store.
+
+The L4T and Switchvisor packages (nix build .#scarlet-l4t-switch) take them
+from the store by the hashes in bootstack.json. A copy also goes to
+firmware/bootstack, which the wireless QA scripts read.
+"""
 import argparse
 import hashlib
 import json
 from pathlib import Path
 import shutil
+import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 PROJECT = ROOT / "projects/aarch64-switch-l4t"
@@ -25,6 +31,8 @@ def main():
     destination.mkdir(parents=True, exist_ok=True)
     for source, name in inputs:
         shutil.copyfile(source, destination / name)
+        subprocess.run(["nix-store", "--add-fixed", "sha256", str(destination / name)],
+                       check=True, stdout=subprocess.DEVNULL)
         print(f"verified {name}")
 
 if __name__ == "__main__":

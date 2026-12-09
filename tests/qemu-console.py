@@ -21,6 +21,9 @@ import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 PROJECT = ROOT / "projects/aarch64-switch-l4t"
+nix_spec = importlib.util.spec_from_file_location("nix_outputs", ROOT / "scripts/nix_outputs.py")
+nix_outputs = importlib.util.module_from_spec(nix_spec)
+nix_spec.loader.exec_module(nix_outputs)
 spec = importlib.util.spec_from_file_location("smoke", ROOT / "tests/qemu-smoke.py")
 smoke = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(smoke)
@@ -58,7 +61,7 @@ def boot_framebuffer_format(boot):
 def run(el1=False, timeout=120, screen_only=False, settle_seconds=20, input_qa=False, rootfs=None, input_panel_qa=False, output_dir=None, network_scroll_qa=False):
     input_fixture = input_qa or input_panel_qa or network_scroll_qa
     assert not (screen_only and input_fixture), "input QA requires its observation service"
-    boot = PROJECT / ".scarlet/l4t/switchroot/scarlet-console"
+    boot = nix_outputs.console_boot()
     framebuffer_format = boot_framebuffer_format(boot)
     case_name = ("screen-only-" if screen_only else "") + ("el1" if el1 else "el2")
     if input_fixture:
@@ -77,9 +80,9 @@ def run(el1=False, timeout=120, screen_only=False, settle_seconds=20, input_qa=F
     initrd = smoke.legacy_payload(boot / "initramfs", 3, 0)
     assert initrd.startswith(b"070701"), "expected production newc initramfs"
     prepared_rootfs = rootfs is not None
-    rootfs = rootfs or PROJECT / ".scarlet/images/rootfs-switch-full.ext2"
+    rootfs = rootfs or nix_outputs.rootfs()
     rootfs = rootfs.resolve()
-    assert rootfs.is_file(), "build the production rootfs with scripts/build-console.sh"
+    assert rootfs.is_file(), f"missing root filesystem image: {rootfs}"
     production_rootfs_sha256 = file_sha256(rootfs)
     root_disk = case / "rootfs.ext2"
     shutil.copyfile(rootfs, root_disk)

@@ -14,9 +14,12 @@ from pathlib import Path
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 PROJECT = ROOT / 'projects/aarch64-switch-l4t'
+sys.path.insert(0, str(ROOT / "scripts"))
+import nix_outputs  # noqa: E402
 
 def cpio(entries):
     data = bytearray()
@@ -110,7 +113,7 @@ panic = "abort"
             if payload.count(old) != 1: raise ValueError('unexpected U-Boot environment')
             payload = payload.replace(old, new.ljust(len(old)-1,b' ')+b'\0')
         (output / name).write_bytes(payload)
-    shutil.copyfile(PROJECT / '.scarlet/switchvisor/switchroot/scarlet-switchvisor/usb-uart.dtbo', output / 'usb-uart.dtbo')
+    shutil.copyfile(nix_outputs.usb_uart_overlay(), output / 'usb-uart.dtbo')
     script = '''setenv fdt_high 0xffffffffffffffff
 setenv initrd_high 0xffffffffffffffff
 if test "${t210b01}" = 0 -a "${sku}" = 0; then

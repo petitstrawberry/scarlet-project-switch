@@ -4,9 +4,10 @@
 # Scarlet's bundles (the Scarlet flake input's `bundles` output) with this
 # project's bundles and files.
 #
-# Packaging for L4T (tools/package-l4t.sh) and the Switchvisor distribution
-# combine these with the locally imported Noble boot stack and stay outside
-# Nix for now.
+# The L4T console package (tools/package_l4t.py) and the Switchvisor package
+# (scripts/package-switchvisor.py) add the Noble boot stack, which
+# scripts/prepare-bootstack.py imports into the Nix store. tests/boot-probe is
+# the QEMU boot fixture, built the same way.
 {
   pkgs,
   # The Scarlet flake: its source is the kernel and the video player, and its
@@ -17,6 +18,8 @@
   rustNix,
   # Source of the Switchvisor repository, whose scarlet crate is swvctl.
   switchvisor-src,
+  # The Switchvisor monitor and its host tools (the flake's switchvisor).
+  switchvisor,
 }:
 let
   inherit (pkgs) lib;
@@ -44,28 +47,25 @@ let
   scarletBinding = {
     "git:${scarletGit}#rev:${scarlet.rev}" = scarlet.outPath;
   };
-  kernelRev = (lib.importTOML (root + "${projectDir}/scarlet.toml")).bsp.kernel.source.rev or null;
-  kernel =
-    assert lib.assertMsg (kernelRev == scarlet.rev)
-      "${projectDir}/scarlet.toml pins the kernel at ${toString kernelRev}, but the scarlet input is ${scarlet.rev}";
+  # A kernel for a cargo-scarlet project directory of this repository: its BSP
+  # and modules, with the drivers and shared crates it reads.
+  mkKernel =
+    {
+      dir,
+      target,
+      vendorHash,
+      # Project files the kernel does not read.
+      exclude ? [ ],
+    }:
     let
-      # Without the project's run tools, image layers and imported firmware,
-      # which the kernel does not read.
+      kernelRev = (lib.importTOML (root + "${dir}/scarlet.toml")).bsp.kernel.source.rev or null;
+      kernelName = "scarlet-kernel-${baseNameOf dir}";
       src = lib.fileset.toSource {
         inherit root;
         fileset = lib.fileset.unions [
-          (lib.fileset.difference (root + projectDir) (
+          (lib.fileset.difference (root + dir) (
             lib.fileset.unions (
-              map (path: lib.fileset.maybeMissing (root + "${projectDir}/${path}")) [
-                "tools"
-                "rootfs"
-                "initramfs-dev"
-                "bootloader"
-                "bundles"
-                "images.nix"
-                "firmware"
-                "bsp/target"
-              ]
+              map (path: lib.fileset.maybeMissing (root + "${dir}/${path}")) (exclude ++ [ "images.nix" "bsp/target" ])
             )
           ))
           (root + "/drivers")
@@ -75,13 +75,13 @@ let
       };
       vendor = rustNix.lib.vendorCargoDeps {
         inherit pkgs;
-        name = "scarlet-kernel-${project}";
-        lockFile = "${src}${projectDir}/bsp/Cargo.lock";
-        hash = "sha256-iDP0r/4FSlxm09/rEsBT5JbTYCybKDP2SHxvKwYV0CA=";
+        name = kernelName;
+        lockFile = "${src}${dir}/bsp/Cargo.lock";
+        hash = vendorHash;
       };
       # The kernel is bound to the Scarlet input by path while the drivers
       # name it by Git revision; without this Cargo would build both.
-      cargoConfig = pkgs.runCommand "scarlet-kernel-${project}-cargo-config" { } ''
+      cargoConfig = pkgs.runCommand "${kernelName}-cargo-config" { } ''
         cat ${vendor}/.cargo/config.toml > $out
         cat >> $out <<EOF
 
@@ -91,15 +91,24 @@ let
         EOF
       '';
     in
+    assert lib.assertMsg (kernelRev == scarlet.rev)
+      "${dir}/scarlet.toml pins the kernel at ${toString kernelRev}, but the scarlet input is ${scarlet.rev}";
     scarlet-sdk.lib.mkKernel {
-      inherit pkgs sdk toolchain;
-      name = "scarlet-kernel-${project}";
-      project = "${src}${projectDir}";
-      target = "${src}${projectDir}/bsp/targets/aarch64-switch-none-elf.json";
-      inherit cargoConfig;
-      cargoLock = "${src}${projectDir}/bsp/Cargo.lock";
+      inherit pkgs sdk toolchain cargoConfig;
+      name = kernelName;
+      project = "${src}${dir}";
+      target = "${src}${dir}/${target}";
+      cargoLock = "${src}${dir}/bsp/Cargo.lock";
       bindings = scarletBinding;
     };
+
+  kernel = mkKernel {
+    dir = projectDir;
+    target = "bsp/targets/aarch64-switch-none-elf.json";
+    vendorHash = "sha256-iDP0r/4FSlxm09/rEsBT5JbTYCybKDP2SHxvKwYV0CA=";
+    # Without the project's run tools, image layers and imported firmware.
+    exclude = [ "tools" "rootfs" "initramfs-dev" "bootloader" "bundles" "firmware" ];
+  };
 
   # What the cargo-scarlet build's project Cargo configuration
   # (userspace.toml) sets for every userspace package.
@@ -189,7 +198,7 @@ let
     bins = [ "joycon-manager" ];
   };
 
-  # bundles/nvdec-player.toml: Scarlet's video player with only the
+  # bundles/nvdec-player.nix: Scarlet's video player with only the
   # decoders Tegra has, built from the Scarlet input with its locked crates.
   videoPlayer =
     let
@@ -363,6 +372,113 @@ let
       inherit pkgs sdk images select name;
       target = "aarch64-unknown-none-elf";
     };
+  initramfs = image {
+    select = [ "initramfs" ];
+    name = "scarlet-initramfs-switch";
+  };
+
+  # The Noble boot files bootstack.json pins. They are not redistributable:
+  # scripts/prepare-bootstack.py verifies them and adds them to the Nix store,
+  # where these fixed-output paths find them.
+  bootstackPins = lib.importJSON (root + "${projectDir}/bootstack.json");
+  bootstack = pkgs.runCommand "switch-bootstack" { } (
+    "mkdir $out\n"
+    + lib.concatStrings (
+      lib.mapAttrsToList (name: sha256: ''
+        cp ${
+          # Found in the store by its hash; never built.
+          pkgs.runCommand name {
+            outputHashMode = "flat";
+            outputHashAlgo = "sha256";
+            outputHash = sha256;
+            preferLocalBuild = true;
+          } ''
+            echo "${name} is a file of the Noble boot stack (${bootstackPins.source})." >&2
+            echo "Import that boot directory into the Nix store with" >&2
+            echo "  python3 scripts/prepare-bootstack.py --source <Noble boot directory>" >&2
+            exit 1
+          ''
+        } $out/${name}
+      '') bootstackPins.files
+    )
+  );
+
+  # tools/package_l4t.py and scripts/package-switchvisor.py with the project
+  # files they read.
+  packagingSrc = source [
+    "${projectDir}/tools/package_l4t.py"
+    "${projectDir}/bootloader"
+    "${projectDir}/bootstack.json"
+    "${projectDir}/scarlet.toml"
+    "/scripts/package-switchvisor.py"
+  ];
+
+  # The L4T console package: the kernel and initramfs in U-Boot legacy images
+  # with the boot script, the boot stack and the hekate entry, as the SD's
+  # switchroot/scarlet-console and bootloader/ini directories.
+  l4t =
+    {
+      initramfsProfile ? "sd-root",
+    }:
+    pkgs.runCommand "scarlet-l4t-switch" { nativeBuildInputs = [ pkgs.python3 pkgs.llvmPackages.llvm ]; } ''
+      python3 ${packagingSrc}${projectDir}/tools/package_l4t.py \
+        --project ${packagingSrc}${projectDir} \
+        --kernel ${kernel}/kernel.elf \
+        --initramfs ${initramfs}/.scarlet/images/initramfs.cpio \
+        --bootstack ${bootstack} \
+        --initramfs-profile ${initramfsProfile} \
+        --output $out
+    '';
+  console = l4t { };
+
+  # The Switchvisor SD and USB development entries over the console package,
+  # and the USB bundle (bundle.json) for switchvisorctl deploy; with the USB
+  # network bridge, or UART only.
+  switchvisorPackage =
+    { usbNet }:
+    pkgs.runCommand "scarlet-switchvisor-switch${lib.optionalString (!usbNet) "-uart"}" {
+      nativeBuildInputs = [ pkgs.python3 switchvisor ];
+      SWITCHVISOR_DATA = "${switchvisor}/share/switchvisor";
+    } ''
+      python3 ${packagingSrc}/scripts/package-switchvisor.py \
+        --console ${console} --bootstack ${bootstack} --output $out ${lib.optionalString usbNet "--usb-net"}
+    '';
+
+  # tests/boot-probe: the QEMU boot fixture, a kernel without modules that
+  # runs switch-init from an initramfs with only it and the dynamic loader.
+  bootProbeDir = "/tests/boot-probe";
+  bootProbeKernel = mkKernel {
+    dir = bootProbeDir;
+    target = "bsp/targets/aarch64-switch-none-elf.json";
+    vendorHash = lib.fakeHash;
+    exclude = [ "package.py" ];
+  };
+  switchInit = crate "switch-init" {
+    name = "switch-init-${arch}";
+    package = "switch-init";
+    cargoHash = "sha256-dtpd0PPvWM8/Zo2RnxBr5OTrJJIkXbHGyMomanE7hjA=";
+    bins = [ "switch-init" ];
+  };
+  bootProbeInitramfs = scarlet-sdk.lib.mkImages {
+    inherit pkgs sdk;
+    name = "switch-boot-probe-initramfs";
+    target = "aarch64-unknown-none-elf";
+    images = import (root + "${bootProbeDir}/images.nix") (
+      scope
+      // {
+        packages = scope.packages // { inherit switchInit; };
+        here = root + bootProbeDir;
+      }
+    );
+    select = [ "initramfs" ];
+  };
+  bootProbe = pkgs.runCommand "switch-boot-probe" { nativeBuildInputs = [ pkgs.python3 pkgs.llvmPackages.llvm ]; } ''
+    python3 ${source [ "${bootProbeDir}/package.py" "${projectDir}/tools/package_l4t.py" ]}${bootProbeDir}/package.py \
+      --kernel ${bootProbeKernel}/kernel.elf \
+      --initramfs ${bootProbeInitramfs}/.scarlet/images/initramfs.cpio \
+      --output $out
+    cp ${bootProbeKernel}/kernel.elf $out/kernel.elf
+  '';
 in
 {
   scarlet-kernel-switch = kernel;
@@ -375,15 +491,21 @@ in
   switch-wifi-firmware = radioFirmware "wifi";
   switch-bluetooth-firmware = radioFirmware "bluetooth";
 
-  # The initramfs tools/package-l4t.sh packages with the kernel for L4T.
-  scarlet-initramfs-switch = image {
-    select = [ "initramfs" ];
-    name = "scarlet-initramfs-switch";
-  };
+  # The initramfs the L4T console package boots with the kernel.
+  scarlet-initramfs-switch = initramfs;
 
   # The persistent root filesystem for the existing Scarlet partition.
   scarlet-rootfs-switch = image {
     select = [ "rootfs" ];
     name = "scarlet-rootfs-switch";
   };
+
+  # The SD boot packages. Both need the imported Noble boot stack.
+  scarlet-l4t-switch = console;
+  scarlet-switchvisor-switch = switchvisorPackage { usbNet = true; };
+  scarlet-switchvisor-switch-uart = switchvisorPackage { usbNet = false; };
+  switch-bootstack = bootstack;
+
+  switch-boot-probe = bootProbe;
+  switch-boot-probe-kernel = bootProbeKernel;
 }

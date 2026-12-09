@@ -426,11 +426,11 @@ belong in Scarlet; update the Git pins after committing them there.
 Build normally using [the console instructions](console.md):
 
 ```sh
-nix develop --command cargo scarlet build \
-  --project projects/aarch64-switch-l4t --release
+nix build .#scarlet-kernel-switch
 ```
 
-`cargo scarlet image` also rebuilds the images and packages the boot files.
+`nix build .#scarlet-l4t-switch` also builds the images and packages the boot
+files.
 The board driver selects the validated 40 µs interrupt moderation interval
 in `drivers/usb/tegra210-xusb/src/runtime.rs`; common xHCI retains its platform
 configuration API and default policy for other boards.

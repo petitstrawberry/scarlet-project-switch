@@ -1,16 +1,15 @@
 # Development checks
 
 Run commands from the repository root inside `nix develop`.
-Builds use cargo-scarlet's standard source resolution. Host tests that inspect
+Tests that consume a packaged Image, initramfs or root filesystem build the
+flake output they need (`scripts/nix_outputs.py`). Host tests that inspect
 Scarlet and ScarletUI sources take explicitly selected checkouts via
 `SCARLET_SOURCE` and `SCARLET_UI_SOURCE`; they do not fetch or patch sources.
-Build the relevant project before running tests that consume its packaged
-Image and initramfs.
 
 ## Diagnostic image
 
 ```sh
-cargo scarlet image --project tests/boot-probe --release
+nix build .#switch-boot-probe
 python3 tests/qemu-smoke.py --kernel
 python3 tests/host-tools.py
 python3 tests/project-sources.py
@@ -40,8 +39,10 @@ and failure paths; they do not emulate U-Boot or validate DTB contents. The SD
 installer tests also check both entries and their installed-console dependencies.
 
 The test-only `tests/boot-probe` project shares the production BSP entry,
-framebuffer parser and packaging helpers. It builds without firmware or SD
-menu entries. The QEMU fixture selects probe or kernel mode in its FDT.
+framebuffer parser and packaging helpers. `nix build .#switch-boot-probe`
+builds it without firmware or SD menu entries: the kernel, an initramfs of
+`switch-init` and the dynamic loader (`tests/boot-probe/images.nix`), and the
+packaged `Image`, `uImage` and `initramfs`. The QEMU fixture selects probe or kernel mode in its FDT.
 The probe prints its entry state and parks CPU0. The kernel's `/init` prints:
 
 ```text
@@ -56,7 +57,7 @@ an SD installation target.
 ## Console and input
 
 ```sh
-scripts/build-console.sh
+nix build .#scarlet-l4t-switch .#scarlet-rootfs-switch
 sh tests/test-console.sh
 sh tests/test-input-host.sh
 python3 tests/test-input.py
@@ -133,8 +134,8 @@ Confirm visible output and input behavior separately from device registration.
 ## Local output
 
 QEMU artifacts go under `.cache/qa/`, `.cache/console-qa/` and
-`.cache/input-qa-project/`. Build manifests and installation receipts stay
-under the corresponding project's `.scarlet/` directory.
+`.cache/input-qa-project/`. Build manifests are in the Nix outputs;
+installation receipts go to `.scarlet/`.
 
 Keep per-run logs, photos, hashes and measurements in ignored local output
 directories. A successful build, file readback, device registration and

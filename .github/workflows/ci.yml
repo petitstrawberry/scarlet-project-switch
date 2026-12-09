@@ -50,5 +50,9 @@ jobs:
             python3 tests/sgfx-maxwell-build.py
             python3 tests/test-wireless-cores.py --scarlet "$PWD/.cache/ci-scarlet"
           '
-      - name: Build the production kernel without imported firmware
-        run: nix develop .#ci --accept-flake-config -c cargo scarlet build --project projects/aarch64-switch-l4t --release
+      - name: Evaluate the flake
+        run: nix flake check --accept-flake-config
+      # The images need Scarlet's whole userspace and the L4T packages the
+      # imported Noble boot stack, so CI builds only the kernel.
+      - name: Build the production kernel
+        run: nix build --accept-flake-config --no-link .#scarlet-kernel-switch

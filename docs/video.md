@@ -36,15 +36,14 @@ not supported by this path. Speaker playback is covered separately in
 
 ## Build and integration
 
-The console project enables the driver. `bundles/nvdec-player.toml` selects
-`h264-stateless-hw` and `mp4-aac` for `/bin/video-player` and restores its
-application catalog entry in the filtered console image. The disk root image
-includes the same bundle after the full distribution bundle. `cargo scarlet
-update` resolved both player layers with exactly those two features.
+The console project enables the driver. `bundles/nvdec-player.nix` installs
+the `video-player-tegra` package, Scarlet's player built with only
+`h264-stateless-hw` and `mp4-aac`, as `/bin/video-player`. The disk root
+image includes it after the full distribution bundle, replacing the full
+bundle's player.
 
 ```sh
-nix develop --command cargo scarlet build \
-  --project projects/aarch64-switch-l4t --release
+nix build .#scarlet-kernel-switch .#video-player-tegra
 nix develop --command cargo test --manifest-path tests/nvdec-qa/Cargo.toml
 nix develop --command cargo test --manifest-path drivers/video/tegra210-nvdec/Cargo.toml
 nix develop --command cargo test --manifest-path drivers/soc/tegra210/Cargo.toml

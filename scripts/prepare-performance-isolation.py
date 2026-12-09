@@ -13,6 +13,7 @@ import json
 from pathlib import Path
 import shutil
 import struct
+import sys
 import zlib
 
 
@@ -164,6 +165,10 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("--dtimg", type=Path, default=PROJECT / "firmware/bootstack/nx-plat.dtimg")
     parser.add_argument("--overlay", type=Path,
-                        default=PROJECT / ".scarlet/switchvisor/switchroot/scarlet-switchvisor/usb-uart.dtbo")
+                        help="USB UART overlay (default: the scarlet-switchvisor-switch package's)")
     args = parser.parse_args()
+    if args.overlay is None:
+        sys.path.insert(0, str(ROOT / "scripts"))
+        import nix_outputs
+        args.overlay = nix_outputs.usb_uart_overlay()
     prepare(args.source_bundle.resolve(), args.output.resolve(), args.dtimg.resolve(), args.overlay.resolve())

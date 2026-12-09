@@ -21,20 +21,18 @@ The full root image uses Scarlet's full distribution catalog.
 
 ## Dependencies
 
-Source declarations live in `Cargo.toml`, `scarlet.toml` and the upstream
-bundles. `cargo-scarlet` resolves Git revisions and writes `scarlet.lock` using
-its standard cache. The upstream full bundle is included directly, without
-flattening it or overriding its application dependencies.
+The kernel's Scarlet revision lives in `scarlet.toml` and the drivers'
+`Cargo.toml`; the images are Nix values in `images.nix`, which layer Scarlet's
+bundles from the `scarlet` flake input with this project's bundles
+(`bundles/*.nix`). One Scarlet revision supplies the kernel and the bundles,
+and `flake.lock` pins it. The upstream full bundle is included directly,
+without flattening it or overriding its application dependencies.
 
-The Maxwell driver bundle runs before native Cargo layers, installs the driver
-under `/lib/sgfx`, and generates only the linker flags for `/bin/scarlet-ld`.
-GPU firmware is reconstructed by a standard script layer. The separately
-imported Noble bootstack is a durable input under `firmware/bootstack`, not
-under `.scarlet`. After importing it once, `cargo scarlet image` builds and
-packages the complete configuration without a preparation command.
-`scarlet.local.toml` uses the SDK's normal override semantics. To use a local
-Scarlet bundle instead of a Git source, change that bundle layer in
-`scarlet.toml` to `path = "/path/to/Scarlet/bundles/full/bundle.toml"`.
+The Maxwell driver bundle comes first and installs the driver under
+`/lib/sgfx`. GPU firmware is reconstructed from NVIDIA's pinned
+linux-firmware. The Noble boot stack is not redistributable;
+`scripts/prepare-bootstack.py` imports it into the Nix store, where the boot
+packages find it by the hashes in `bootstack.json`.
 
 ## Build
 
@@ -45,21 +43,20 @@ local kernel patches. See [USB/network integration](usb.md#build-and-checks).
 Run from the repository root:
 
 ```sh
-nix develop --accept-flake-config
 python3 scripts/prepare-bootstack.py \
   --source "/Volumes/SWITCH SD/switchroot/ubuntu-noble"
-cargo scarlet image --project projects/aarch64-switch-l4t --release
+nix build .#scarlet-l4t-switch .#scarlet-rootfs-switch
 ```
 
 Use a directory containing the pinned Switchroot Noble 5.1.2 boot files.
-The importer rejects mismatched hashes. For offline GPU firmware preparation,
-use `--source /path/to/linux-firmware` instead of `--download`.
+The importer rejects mismatched hashes.
 
-cargo-scarlet resolves the upstream bundles, builds the kernel, creates the
-initramfs and ext2 root image, and packages the Hekate boot files under
-`projects/aarch64-switch-l4t/.scarlet/l4t/`. Packaging enforces the
-224 MiB initramfs loading limit. The generated manifest contains the source
-and artifact identities for that build.
+`scarlet-l4t-switch` is the console package: the kernel and initramfs in
+U-Boot legacy images, the boot script, the boot stack and the Hekate entry,
+laid out as `switchroot/scarlet-console/` and `bootloader/ini/` on the SD.
+Packaging enforces the 224 MiB initramfs loading limit. Its `manifest.json`
+records the kernel revision and every file's hash. `scarlet-rootfs-switch` is
+the ext2 root image.
 
 ## Install and launch
 
@@ -68,8 +65,8 @@ It validates the package and prints a dry run unless `--write` is supplied.
 Prepare the ext2 root first; copying FAT boot files does not install it.
 
 ```sh
-python3 scripts/install-sd.py --console --mount "/Volumes/SWITCH SD"
-python3 scripts/install-sd.py --console --mount "/Volumes/SWITCH SD" --write
+nix run .#install-sd -- --console --mount "/Volumes/SWITCH SD"
+nix run .#install-sd -- --console --mount "/Volumes/SWITCH SD" --write
 diskutil eject "/Volumes/SWITCH SD"
 ```
 

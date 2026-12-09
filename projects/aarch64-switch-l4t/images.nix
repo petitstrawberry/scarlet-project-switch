@@ -28,8 +28,8 @@ s:
     output = ".scarlet/images/rootfs-switch-full.ext2";
     layers = [
       s.bundles.sgfx-maxwell
-      # The full bundle's Vellum already includes ../scarlet.toml's Vellum
-      # d41d959 layer.
+      # The full bundle's Vellum already has the GPU-tiled PDF pages of
+      # Vellum d41d959.
       s.scarlet.full
       s.bundles.switchvisor
       s.bundles.wifi-firmware

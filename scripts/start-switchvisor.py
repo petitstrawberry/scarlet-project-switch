@@ -8,11 +8,14 @@ from pathlib import Path
 import platform
 import shutil
 import subprocess
+import sys
 import time
 
 
 ROOT = Path(__file__).resolve().parents[1]
 STATE = ROOT / "projects/aarch64-switch-l4t/.scarlet"
+sys.path.insert(0, str(ROOT / "scripts"))
+import nix_outputs  # noqa: E402
 CONSOLE = Path("/dev/cu.usbmodemSWV00011")
 
 
@@ -36,7 +39,7 @@ def wait_console(port, timeout):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("payload", type=Path, help="Hekate payload .bin; put the Switch in RCM first")
-    parser.add_argument("--bundle", type=Path, default=STATE / "switchvisor/bundle.json")
+    parser.add_argument("--bundle", type=Path, help="guest bundle (default: the scarlet-switchvisor-switch package's bundle.json)")
     parser.add_argument("--console", type=Path, default=CONSOLE, help="guest CDC port (not the control port)")
     parser.add_argument("--timeout", type=positive_seconds, default=60, help="seconds to wait for the console after injection (default: 60)")
     parser.add_argument("--log", type=Path, help="minicom capture file (default: .scarlet/logs/switchvisor-TIMESTAMP.log)")
@@ -44,7 +47,7 @@ def main(argv=None):
     if platform.system() != "Darwin":
         raise ValueError("this RCM launcher requires macOS NXBoot")
     payload = args.payload.resolve(strict=True)
-    bundle = args.bundle.resolve(strict=True)
+    bundle = (args.bundle or nix_outputs.switchvisor() / "bundle.json").resolve(strict=True)
     if not payload.is_file() or not bundle.is_file():
         raise ValueError("payload and bundle must be regular files")
     tools = {name: shutil.which(name) for name in ("nxboot", "switchvisorctl", "minicom")}

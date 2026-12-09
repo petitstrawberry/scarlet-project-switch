@@ -20,8 +20,8 @@ use `switchvisor-dev` for uploads so host timing cannot trigger SD boot.
 After packaging both profiles, update the mounted FAT32 partition on macOS:
 
 ```sh
-python3 scripts/install-sd.py --mount "/Volumes/SWITCH SD" --l4t
-python3 scripts/install-sd.py --mount "/Volumes/SWITCH SD" --l4t --write
+nix run .#install-sd -- --mount "/Volumes/SWITCH SD" --l4t
+nix run .#install-sd -- --mount "/Volumes/SWITCH SD" --l4t --write
 ```
 
 The combined profile validates the known MBR layout, input hashes and SD

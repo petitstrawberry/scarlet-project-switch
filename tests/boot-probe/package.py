@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
-"""Package the boot fixture for QEMU without firmware or an SD menu entry."""
+"""Package the boot fixture for QEMU without firmware or an SD menu entry.
+
+nix build .#switch-boot-probe runs it on the fixture's kernel and initramfs.
+"""
+import argparse
 import gzip
 import importlib.util
-import os
 from pathlib import Path
 import subprocess
 
@@ -17,12 +20,16 @@ spec.loader.exec_module(package)
 
 
 def main():
-    profile = os.environ.get("SCARLET_PROFILE", "release")
-    elf = PROJECT / f"bsp/target/aarch64-switch-none-elf/{profile}/scarlet"
-    initrd = (PROJECT / ".scarlet/images/initramfs.cpio").read_bytes()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--kernel", type=Path, required=True, help="the fixture's kernel ELF")
+    parser.add_argument("--initramfs", type=Path, required=True, help="the fixture's newc initramfs")
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    elf = args.kernel
+    initrd = args.initramfs.read_bytes()
     if not initrd.startswith(b"070701"):
         raise ValueError("boot fixture must contain an uncompressed newc initramfs")
-    output = PROJECT / ".scarlet/boot"
+    output = args.output
     output.mkdir(parents=True, exist_ok=True)
     subprocess.run([
         "llvm-objcopy", "--remove-section=.ksym", "-O", "binary",

@@ -71,16 +71,16 @@ class SwitchvisorPackageTests(unittest.TestCase):
         self.dev_manifest = copy.deepcopy(self.manifest)
         self.dev_manifest["usb_control"]["packaged_payload_fallback"] = False
         self.dev_manifest["sha256"] = package.digest(self.dev_dist / "bl33.bin")
-        for name, value in {"PROJECT": self.project, "CONSOLE": self.console, "OUTPUT": self.output}.items():
-            replacement = patch.object(package, name, value)
-            replacement.start()
-            self.addCleanup(replacement.stop)
+        replacement = patch.object(package, "PROJECT", self.project)
+        replacement.start()
+        self.addCleanup(replacement.stop)
 
     def invoke(self):
         (self.dist / "manifest.json").write_text(json.dumps(self.manifest))
         (self.dev_dist / "manifest.json").write_text(json.dumps(self.dev_manifest))
         with contextlib.redirect_stdout(io.StringIO()):
-            package.package_distribution(self.dist, self.dev_dist)
+            package.package_distribution(self.dist, self.dev_dist, self.console,
+                                         self.project / "firmware/bootstack", self.output)
         return json.loads((self.output / "manifest.json").read_text())
 
     def snapshot(self):
@@ -95,7 +95,9 @@ class SwitchvisorPackageTests(unittest.TestCase):
             self.assertEqual(package.digest(self.output / path), digest)
         bundle = json.loads((self.output / "bundle.json").read_text())
         for image in bundle["images"]:
-            self.assertTrue((self.output / image["path"]).is_file())
+            # The images stay in the console and bootstack packages.
+            self.assertTrue(Path(image["path"]).is_absolute())
+            self.assertTrue(Path(image["path"]).is_file())
         for relative, digest in result["sd_boot_dependencies"].items():
             self.assertEqual(package.digest(self.console / relative), digest)
 
@@ -108,7 +110,8 @@ class SwitchvisorPackageTests(unittest.TestCase):
         with patch.dict(package.os.environ, {"SWITCHVISOR_DATA": str(data)}), \
                 patch.object(package.subprocess, "run", return_value=SimpleNamespace(stdout="{}")) as run:
             for development in (False, True):
-                package.build_distribution(self.dist / str(development), True, development=development)
+                package.build_distribution(self.dist / str(development), True,
+                                           self.project / "firmware/bootstack", development=development)
                 command = run.call_args.args[0]
                 self.assertEqual("--no-fallback" in command, development)
                 self.assertIn("--usb-net", command)

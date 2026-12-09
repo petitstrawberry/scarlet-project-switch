@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Install only Scarlet FAT32 boot files on the SD described by the handoff.
 
-Defaults to a console dry run. Validates the current disk layout via diskutil; never
+Run it as `nix run .#install-sd -- --mount <volume>`, which supplies the Nix-built
+console and Switchvisor packages. Defaults to a console dry run. Validates the current disk layout via diskutil; never
 opens a raw device or formats a filesystem. --l4t installs the three current
 entries and removes the named obsolete L4T menu files, retaining their data.
 """
@@ -14,9 +15,6 @@ import plistlib
 import subprocess
 import tempfile
 
-ROOT = Path(__file__).resolve().parents[1]
-CONSOLE_PACKAGE = ROOT / "projects/aarch64-switch-l4t/.scarlet/l4t"
-SWITCHVISOR_PACKAGE = ROOT / "projects/aarch64-switch-l4t/.scarlet/switchvisor"
 EXPECTED_BYTES = 123773911040
 EXPECTED_PARTITIONS = {1: 105054208 * 512, 2: 32 * 1024**3,
                        3: 61143040 * 512, 4: 4 * 1024**3}
@@ -72,12 +70,22 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mount", type=Path, required=True, help='e.g. "/Volumes/SWITCH SD"; rediscover the current SD')
     parser.add_argument("--write", action="store_true", help="copy the verified files (default: dry run)")
+    parser.add_argument("--console-package", type=Path, required=True,
+                        help="the L4T console package (the scarlet-l4t-switch output)")
+    parser.add_argument("--switchvisor-package", type=Path,
+                        help="the Switchvisor package (the scarlet-switchvisor-switch output)")
+    parser.add_argument("--receipt", type=Path, default=Path(".scarlet/sd-installation.json"),
+                        help="where a written installation records its hashes")
     profile = parser.add_mutually_exclusive_group()
     profile.add_argument("--console", action="store_true", help="install the SWS console entry (default)")
     profile.add_argument("--switchvisor", action="store_true", help="install the Switchvisor SD and USB development entries")
     profile.add_argument("--l4t", action="store_true",
                          help="install switchvisor + switchvisor-dev + scarlet and remove obsolete L4T menu entries")
     args = parser.parse_args()
+    CONSOLE_PACKAGE = args.console_package
+    SWITCHVISOR_PACKAGE = args.switchvisor_package
+    if (args.switchvisor or args.l4t) and SWITCHVISOR_PACKAGE is None:
+        parser.error("--switchvisor and --l4t need --switchvisor-package")
     mount = args.mount.resolve(strict=True)
     device = validate_mount(mount)
     if args.l4t:
@@ -182,7 +190,8 @@ def main():
                "removed_menu_entries": [str(p.relative_to(mount)) for p in obsolete],
                "protected_files_verified": len(before), "raw_device_accessed": False,
                "hardware_boot_validated": False}
-    (package.parent / "sd-installation.json").write_text(json.dumps(receipt, indent=2) + "\n")
+    args.receipt.parent.mkdir(parents=True, exist_ok=True)
+    args.receipt.write_text(json.dumps(receipt, indent=2) + "\n")
     print("SD file readback and recovery/configuration hashes match. Eject the SD before unplugging.")
 
 if __name__ == "__main__":

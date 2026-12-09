@@ -19,7 +19,7 @@ firmware on the development host.
 The license's Open Source Exception permits redistribution for operating
 systems under an OSI-approved open-source license with the binary unchanged
 and a copy of the license supplied. The console's
-`bundles/usb-firmware-license.toml` installs that complete license into both
+`bundles/usb-firmware-license.nix` installs that complete license into both
 initramfs and rootfs at `/usr/share/licenses/tegra210-xusb/LICENCE.nvidia`.
 Keep the license with any distribution containing the embedded firmware.
 

@@ -174,8 +174,10 @@ python3 scripts/import-wifi-firmware.py --radio bluetooth \
 ```
 
 The importer verifies the 39,008-byte `BCM4356A3.hcd` and stores it under
-`projects/aarch64-switch-l4t/firmware/bluetooth/`, which Git ignores. Both
-image bundles install it at `/lib/firmware/brcm/BCM4356A3.hcd`. At startup
+`projects/aarch64-switch-l4t/firmware/bluetooth/`, which Git ignores; the
+wireless QA scripts read it there. The images fetch the same pinned file from
+the Switchroot kernel sources and install it at
+`/lib/firmware/brcm/BCM4356A3.hcd`. At startup
 the worker checks the file digest, identifies the ROM by manufacturer and
 LMP subversion, then downloads the patch. Each Write RAM requires a matching
 Command Complete. At the final Launch RAM, the driver parses any complete

@@ -58,8 +58,12 @@ def validate_image(image, elf):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--profile", choices=["release", "debug"], default="release")
+    parser.add_argument("--kernel", type=Path, required=True, help="kernel ELF (the scarlet-kernel-switch output's kernel.elf)")
+    parser.add_argument("--initramfs", type=Path, required=True, help="newc initramfs (the scarlet-initramfs-switch output)")
+    parser.add_argument("--bootstack", type=Path, required=True, help="directory with the bootstack.json files")
+    parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--project", type=Path, default=PROJECT)
+    parser.add_argument("--initramfs-profile", choices=["sd-root", "initramfs-dev"], default="sd-root")
     parser.add_argument("--boot-directory", default="scarlet-console")
     parser.add_argument("--entry-file", default="L4T-scarlet-console.ini")
     args = parser.parse_args()
@@ -67,15 +71,15 @@ def main():
     for name in (args.boot_directory, args.entry_file):
         if not name or name in (".", "..") or any(c not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_." for c in name):
             parser.error("boot directory and entry file must be simple names")
-    elf = project / f"bsp/target/aarch64-switch-none-elf/{args.profile}/scarlet"
-    initrd = project / ".scarlet/images/initramfs.cpio"
-    stack = project / "firmware/bootstack"
+    elf = args.kernel
+    initrd = args.initramfs
+    stack = args.bootstack
     pins = json.loads((project / "bootstack.json").read_text())
     for name, expected in pins["files"].items():
         path = stack / name
         if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != expected:
             parser.error(f"missing or mismatched {path}; run scripts/prepare-bootstack.py --source <Noble boot directory>")
-    output = project / ".scarlet/l4t"
+    output = args.output
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output) as tmp:
         tmp = Path(tmp)
@@ -97,10 +101,7 @@ def main():
         # payload. Scarlet's initramfs parser needs raw CPIO, unlike Linux.
         (boot / "initramfs").write_bytes(legacy_image(initrd.read_bytes(), 3, "Scarlet initramfs"))
         script = (project / "bootloader/boot.cmd").read_bytes()
-        profile_file = project / ".scarlet/initramfs-profile"
-        initramfs_profile = profile_file.read_text().strip() if profile_file.is_file() else "sd-root"
-        if initramfs_profile not in ("sd-root", "initramfs-dev"):
-            parser.error(f"unknown initramfs profile: {initramfs_profile}")
+        initramfs_profile = args.initramfs_profile
         if initramfs_profile == "initramfs-dev":
             script = b"setenv scarlet_initramfs_dev 1\n" + script
         # Script payload is a big-endian length, zero terminator, then text.

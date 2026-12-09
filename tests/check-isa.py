@@ -6,9 +6,12 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 PROJECT = ROOT / "tests/boot-probe"
+sys.path.insert(0, str(ROOT / "scripts"))
+import nix_outputs  # noqa: E402
 LSE = re.compile(r"(?:cas[p]?|swp|ld(?:add|clr|eor|set|smax|smin|umax|umin)|st(?:add|clr|eor|set|smax|smin|umax|umin))(?:a|al|l)?(?:b|h)?")
 
 
@@ -81,7 +84,7 @@ def inspect(path, allow_outline_atomics=False):
         count, outlined = audit_disassembly(asm, allow_outline_atomics)
     except ValueError as error:
         raise ValueError(f"{path}: {error}") from error
-    return {"file": str(path.relative_to(ROOT)), "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+    return {"file": str(path.relative_to(ROOT) if path.is_relative_to(ROOT) else path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
             "decoded_instructions": count, "unguarded_lse_instructions": 0,
             "guarded_outline_lse_instructions": outlined}
 
@@ -90,11 +93,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--console", action="store_true", help="check every executable in the actual SWS console RAMDisk")
     args = parser.parse_args()
-    project = ROOT / "projects/aarch64-switch-l4t" if args.console else PROJECT
-    boot = project / (".scarlet/l4t/switchroot/scarlet-console" if args.console else ".scarlet/boot")
+    if args.console:
+        boot = nix_outputs.console_boot()
+        kernel = nix_outputs.build("scarlet-kernel-switch") / "kernel.elf"
+    else:
+        boot = nix_outputs.build("switch-boot-probe")
+        kernel = boot / "kernel.elf"
     cache = ROOT / ".cache"
     cache.mkdir(exist_ok=True)
-    results = [inspect(project / "bsp/target/aarch64-switch-none-elf/release/scarlet")]
+    results = [inspect(kernel)]
     found_init = False
     for name, elf in packaged_elves(boot):
         if not args.console and name != "init":

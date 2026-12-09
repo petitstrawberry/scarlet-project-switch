@@ -13,11 +13,14 @@ import re
 import socket
 import subprocess
 import struct
+import sys
 import time
 import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 PROJECT = ROOT / "tests/boot-probe"
+sys.path.insert(0, str(ROOT / "scripts"))
+import nix_outputs  # noqa: E402
 OUT = ROOT / ".cache/qa"
 FB_BASE = 0xb0000000
 FB_SIZE = 720 * 1280 * 4
@@ -153,13 +156,19 @@ def legacy_payload(path, kind, compression, expected_arch=22):
         assert load == entry == 0x80200000
     return payload
 
+@functools.cache
+def boot_fixture():
+    """tests/boot-probe packaged for QEMU (nix build .#switch-boot-probe)."""
+    return nix_outputs.build("switch-boot-probe")
+
+
 def run(name, el1=False, kernel=False, framebuffer=True, invalid_stride=False, invalid_magic=False, uart=True, pci_host=None):
     case = OUT / name
     case.mkdir(parents=True, exist_ok=True)
     (case / "entry.o").unlink(missing_ok=True)
     subprocess.run(["aarch64-unknown-linux-gnu-as", f"--defsym=ENTER_EL1={int(el1)}", str(ROOT / "tests/entry.S"), "-o", str(case / "entry.o")], check=True)
     subprocess.run(["llvm-objcopy", "-O", "binary", str(case / "entry.o"), str(case / "entry.bin")], check=True)
-    boot = PROJECT / ".scarlet/boot"
+    boot = boot_fixture()
     image = case / "Image"
     image.write_bytes(gzip.decompress(legacy_payload(boot / "uImage", 2, 1)))
     assert image.read_bytes() == (boot / "Image").read_bytes(), "packaged uImage differs from raw Image"

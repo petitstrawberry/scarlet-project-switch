@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Check that Switch manifests use cargo-scarlet source declarations."""
+"""Check that the Switch images are Nix values over one Scarlet revision."""
 import hashlib
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -12,39 +13,89 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 PROJECT = ROOT / 'projects/aarch64-switch-l4t'
+SCARLET = 'https://github.com/petitstrawberry/Scarlet'
+
+
+def evaluate_images(path):
+    """images.nix's layers, with each bundle replaced by a marker naming it."""
+    text = path.read_text()
+    names = {kind: sorted(set(re.findall(rf's\.{kind}\.([A-Za-z0-9-]+)', text)))
+             for kind in ('scarlet', 'bundles', 'packages')}
+    def markers(kind, value):
+        return ' '.join(f'"{name}" = {value(name)};' for name in names[kind])
+    expression = f'''
+      let s = {{
+        scarlet = {{ {markers('scarlet', lambda n: f'[ {{ scarlet = "{n}"; }} ]')} }};
+        bundles = {{ {markers('bundles', lambda n: f'[ {{ bundle = "{n}"; }} ]')} }};
+        packages = {{ {markers('packages', lambda n: f'"/packages/{n}"')} }};
+        here = "/here";
+        root = "/root";
+      }};
+      in import {path} s
+    '''
+    result = subprocess.run(['nix-instantiate', '--eval', '--strict', '--json', '--expr', expression],
+                            check=True, capture_output=True, text=True)
+    return json.loads(result.stdout)
+
+
+def flatten(layers):
+    for layer in layers:
+        if isinstance(layer, list):
+            yield from flatten(layer)
+        else:
+            yield layer
 
 
 class SourceTests(unittest.TestCase):
-    def test_sources_are_owned_by_cargo_scarlet(self):
-        self.assertFalse((ROOT / 'scripts/project_sources.py').exists())
-        self.assertFalse((ROOT / 'source-pins.toml').exists())
+    def test_images_are_described_only_in_nix(self):
         manifest = tomllib.loads((PROJECT / 'scarlet.toml').read_text())
-        source = manifest['bsp']['kernel']['source']
-        self.assertEqual(source['git'], 'https://github.com/petitstrawberry/Scarlet')
+        self.assertEqual(set(manifest), {'schema_version', 'project', 'userspace', 'bsp', 'modules'})
+        self.assertFalse((PROJECT / 'scarlet.lock').exists())
+        self.assertEqual(sorted((PROJECT / 'bundles').glob('*.toml')), [])
+        self.assertFalse((PROJECT / 'tools/package-l4t.sh').exists())
+        self.assertFalse((ROOT / 'scripts/build-console.sh').exists())
+        probe = tomllib.loads((ROOT / 'tests/boot-probe/scarlet.toml').read_text())
+        self.assertEqual(set(probe), {'schema_version', 'project', 'bsp', 'modules'})
+        self.assertFalse((ROOT / 'tests/boot-probe/scarlet.lock').exists())
+
+    def test_kernel_and_bundles_come_from_the_scarlet_input(self):
+        source = tomllib.loads((PROJECT / 'scarlet.toml').read_text())['bsp']['kernel']['source']
+        self.assertEqual(source['git'], SCARLET)
         self.assertRegex(source['rev'], r'^[0-9a-f]{40}$')
-        for image, bundles in [('initramfs', {'base', 'cli-utils', 'wireless', 'bluetooth'}),
-                               ('rootfs', {'full'})]:
-            layers = manifest['images'][image]['layers']
-            self.assertEqual(layers[0], {'kind': 'bundle', 'path': 'bundles/sgfx-maxwell.toml'})
-            upstream = [layer for layer in layers
-                        if isinstance(layer.get('source'), dict)
-                        and layer['source'].get('git') == source['git']]
-            self.assertEqual({layer['subdir'] for layer in upstream},
-                             {f'bundles/{b}' for b in bundles})
-            self.assertTrue(all(layer['source'] == source for layer in upstream))
-            self.assertIn({'kind':'bundle','path':'bundles/wifi-firmware.toml'}, layers)
-            self.assertIn({'kind': 'bundle', 'path': 'bundles/bluetooth-firmware.toml'}, layers)
-        self.assertNotIn('.scarlet/sources', (PROJECT / 'scarlet.toml').read_text())
-        self.assertNotIn('../../../Scarlet', (PROJECT / 'scarlet.toml').read_text())
+        lock = json.loads((ROOT / 'flake.lock').read_text())
+        scarlet = lock['nodes'][lock['nodes']['root']['inputs']['scarlet']]['locked']
+        self.assertEqual((scarlet['owner'], scarlet['repo']), ('petitstrawberry', 'Scarlet'))
+        self.assertEqual(scarlet['rev'], source['rev'])
+        probe = tomllib.loads((ROOT / 'tests/boot-probe/scarlet.toml').read_text())
+        self.assertEqual(probe['bsp']['kernel']['source'], source)
+        # nix/packages.nix refuses a kernel whose revision is not the input's.
+        self.assertIn('kernelRev == scarlet.rev', (ROOT / 'nix/packages.nix').read_text())
         self.assertNotIn('Scarlet/kernel', (PROJECT / 'bsp/Cargo.toml').read_text())
 
-    def test_bluetooth_patch_import_and_bundle_reject_corruption(self):
-        # Run the real CLI and bundle entry point with disposable source data,
-        # so CI can exercise both checks without distributing the radio patch.
-        bundle_dir = PROJECT / 'bundles'
-        layer, = tomllib.loads((bundle_dir / 'bluetooth-firmware.toml').read_text())['layers']
-        self.assertEqual((layer['kind'], layer['to']), ('script', '/lib/firmware/brcm'))
-        installer = (bundle_dir / layer['source']).resolve()
+    def test_images_layer_the_upstream_and_firmware_bundles(self):
+        images = evaluate_images(PROJECT / 'images.nix')
+        for image, bundles in [('initramfs', {'base', 'cli-utils', 'wireless', 'bluetooth'}),
+                               ('rootfs', {'full'})]:
+            layers = list(flatten(images[image]['layers']))
+            self.assertEqual(layers[0], {'bundle': 'sgfx-maxwell'})
+            self.assertEqual({layer['scarlet'] for layer in layers if 'scarlet' in layer}, bundles)
+            local = {layer['bundle'] for layer in layers if 'bundle' in layer}
+            for bundle in ('wifi-firmware', 'bluetooth-firmware', 'gpu-firmware', 'usb-firmware-license'):
+                self.assertIn(bundle, local)
+        rootfs = {layer['bundle'] for layer in flatten(images['rootfs']['layers']) if 'bundle' in layer}
+        self.assertIn('nvdec-player', rootfs)
+
+    def test_boot_probe_initramfs_is_the_loader_and_switch_init(self):
+        images = evaluate_images(ROOT / 'tests/boot-probe/images.nix')
+        layers = list(flatten(images['initramfs']['layers']))
+        # The marker base bundle has no /bin/scarlet-ld layer, so only /init
+        # remains; the real bundle contributes the loader.
+        self.assertEqual(layers, [{'kind': 'copy', 'source': '/packages/switchInit/bin/switch-init', 'to': '/init'}])
+        self.assertIn('"/bin/scarlet-ld"', (ROOT / 'tests/boot-probe/images.nix').read_text())
+
+    def test_bluetooth_patch_import_rejects_corruption(self):
+        # Run the real importer with disposable source data, so CI exercises
+        # its checks without distributing the radio patch.
         pins = json.loads((PROJECT / 'bluetooth-firmware.json').read_text())
         name, = pins['files']
         self.assertEqual(name, 'BCM4356A3.hcd')
@@ -55,8 +106,7 @@ class SourceTests(unittest.TestCase):
             scripts = root / 'scripts'
             scripts.mkdir()
             importer = scripts / 'import-wifi-firmware.py'
-            for src in (ROOT / 'scripts' / importer.name, ROOT / 'scripts/install-wifi-firmware.py', installer):
-                shutil.copy2(src, scripts / src.name)
+            shutil.copy2(ROOT / 'scripts' / importer.name, importer)
             project = root / PROJECT.relative_to(ROOT)
             project.mkdir(parents=True)
             (project / 'bluetooth-firmware.json').write_text(json.dumps(pins))
@@ -66,41 +116,22 @@ class SourceTests(unittest.TestCase):
             source_file.write_bytes(data)
             run_import = [sys.executable, str(importer), '--radio', 'bluetooth', '--directory', str(source)]
             subprocess.run(run_import, check=True, capture_output=True)
-            output = root / 'image' / layer['to'].lstrip('/')
-            run_install = [scripts / installer.name, output]
-            subprocess.run(run_install, check=True, capture_output=True)
-            self.assertEqual((output / name).read_bytes(), data)
-
             imported = project / 'firmware/bluetooth' / name
-            corrupt = bytes(len(data))
-            source_file.write_bytes(corrupt)
+            self.assertEqual(imported.read_bytes(), data)
+            source_file.write_bytes(bytes(len(data)))
             bad = subprocess.run(run_import, capture_output=True)
             self.assertNotEqual(bad.returncode, 0)
             self.assertIn(b'mismatched firmware', bad.stderr)
             self.assertEqual(imported.read_bytes(), data)
-            imported.write_bytes(corrupt)
-            bad = subprocess.run(run_install, capture_output=True)
-            self.assertNotEqual(bad.returncode, 0)
-            self.assertIn(b'firmware hash mismatch', bad.stderr)
-            self.assertEqual((output / name).read_bytes(), data)
 
-    def test_gpu_firmware_is_prepared_by_the_image(self):
-        manifest = tomllib.loads((PROJECT / 'scarlet.toml').read_text())
-        for image in ('initramfs', 'rootfs'):
-            self.assertIn({'kind': 'bundle', 'path': 'bundles/gpu-firmware.toml'}, manifest['images'][image]['layers'])
-        layer = tomllib.loads((PROJECT / 'bundles/gpu-firmware.toml').read_text())['layers'][0]
-        self.assertEqual(layer['kind'], 'script')
-        self.assertTrue((PROJECT / 'bundles' / layer['source']).resolve().is_file())
-
-    def test_video_override_uses_a_standard_git_source(self):
-        layers = tomllib.loads((PROJECT / 'bundles/nvdec-player.toml').read_text())['layers']
-        self.assertEqual(len(layers), 1)
-        self.assertEqual(layers[0]['subdir'], 'user/video_player')
-        self.assertEqual(layers[0]['source']['git'], 'https://github.com/petitstrawberry/Scarlet')
-        manifest = tomllib.loads((PROJECT / 'scarlet.toml').read_text())
-        self.assertEqual(layers[0]['source'], manifest['bsp']['kernel']['source'])
-        self.assertTrue(layers[0]['replace'])
-        self.assertEqual(layers[0]['features'], ['h264-stateless-hw', 'mp4-aac'])
+    def test_video_player_keeps_only_the_tegra_decoders(self):
+        packages = (ROOT / 'nix/packages.nix').read_text()
+        player = packages[packages.index('  videoPlayer ='):packages.index('  swvctl =')]
+        self.assertIn('src = scarlet;', player)
+        self.assertIn('defaultFeatures = false;', player)
+        features = player[player.index('features = ['):]
+        self.assertEqual(re.findall(r'"([a-z0-9-]+)"', features[:features.index('];')]),
+                         ['h264-stateless-hw', 'mp4-aac'])
 
     def test_driver_and_userspace_scarlet_dependencies_share_the_kernel_revision(self):
         manifest = tomllib.loads((PROJECT / 'scarlet.toml').read_text())
