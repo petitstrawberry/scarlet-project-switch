@@ -1,6 +1,0 @@
-# For Nix (nix/packages.nix); keep in step with the legacy bundle in ../
-# ../bluetooth-firmware.toml
-[[layers]]
-kind = "copy"
-source = "input:switch/bluetooth-firmware"
-to = "/lib/firmware/brcm"

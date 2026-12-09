@@ -1,6 +1,0 @@
-# For Nix (nix/packages.nix); keep in step with the legacy bundle in ../
-# ../sgfx-maxwell.toml: the driver scripts/build-sgfx-maxwell.py installs.
-[[layers]]
-kind = "copy"
-source = "input:switch/sgfx-maxwell"
-to = "/lib/sgfx"

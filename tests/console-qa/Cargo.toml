@@ -4,10 +4,10 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-scarlet-os = { git = "https://github.com/petitstrawberry/Scarlet", rev = "10e2f6126314bbebe562e3ba552210935dc1e6ba", default-features = false, features = ["std"] }
-scarlet-sys = { git = "https://github.com/petitstrawberry/Scarlet", rev = "10e2f6126314bbebe562e3ba552210935dc1e6ba" }
-scarlet-desktop-config = { git = "https://github.com/petitstrawberry/Scarlet", rev = "10e2f6126314bbebe562e3ba552210935dc1e6ba", default-features = false, features = ["std"] }
-sbus-client = { git = "https://github.com/petitstrawberry/Scarlet", rev = "10e2f6126314bbebe562e3ba552210935dc1e6ba", default-features = false, features = ["std"] }
+scarlet-os = { git = "https://github.com/petitstrawberry/Scarlet", rev = "776a60176c6d16e31b62858ae24f54eec24b2e74", default-features = false, features = ["std"] }
+scarlet-sys = { git = "https://github.com/petitstrawberry/Scarlet", rev = "776a60176c6d16e31b62858ae24f54eec24b2e74" }
+scarlet-desktop-config = { git = "https://github.com/petitstrawberry/Scarlet", rev = "776a60176c6d16e31b62858ae24f54eec24b2e74", default-features = false, features = ["std"] }
+sbus-client = { git = "https://github.com/petitstrawberry/Scarlet", rev = "776a60176c6d16e31b62858ae24f54eec24b2e74", default-features = false, features = ["std"] }
 
 [profile.release]
 panic = "abort"

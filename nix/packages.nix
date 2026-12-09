@@ -1,18 +1,16 @@
 # Nix-built Switch images. The kernel is scarlet-sdk's lib.mkKernel over this
 # repository's BSP and driver modules; the initramfs and root filesystem are
-# lib.mkImage over the artifact manifest
-# projects/aarch64-switch-l4t/artifact-aarch64, which composes Scarlet's
-# artifact bundles from the pinned Scarlet flake input with this project's
-# own artifacts built here.
+# lib.mkImages over projects/aarch64-switch-l4t/images.nix, which layers
+# Scarlet's bundles (the Scarlet flake input's `bundles` output) with this
+# project's bundles and files.
 #
 # Packaging for L4T (tools/package-l4t.sh) and the Switchvisor distribution
 # combine these with the locally imported Noble boot stack and stay outside
 # Nix for now.
 {
   pkgs,
-  # The Scarlet flake: its source is the kernel, the bundles and the video
-  # player, and its scarlet-artifacts-aarch64.bindings the userspace those
-  # bundles compose.
+  # The Scarlet flake: its source is the kernel and the video player, and its
+  # `bundles` output the Scarlet userspace the images install.
   scarlet,
   scarlet-sdk,
   # scarlet-rust-nix: the Rust toolchain and its Cargo builders.
@@ -39,14 +37,13 @@ let
   arch = "aarch64";
   triple = "aarch64-unknown-scarlet";
 
-  # Every Scarlet Git source in the manifests is this flake input, bound by
-  # revision, so the kernel and the userspace come from one Scarlet.
+  # The BSP and the drivers name the Scarlet revision of the kernel; it must
+  # be the Scarlet input, which also supplies the bundles, so the kernel and
+  # the userspace come from one Scarlet.
   scarletGit = "https://github.com/petitstrawberry/Scarlet";
   scarletBinding = {
     "git:${scarletGit}#rev:${scarlet.rev}" = scarlet.outPath;
   };
-
-  # The kernel and the bundles must come from the bound Scarlet.
   kernelRev = (lib.importTOML (root + "${projectDir}/scarlet.toml")).bsp.kernel.source.rev or null;
   kernel =
     assert lib.assertMsg (kernelRev == scarlet.rev)
@@ -65,7 +62,7 @@ let
                 "initramfs-dev"
                 "bootloader"
                 "bundles"
-                "artifact-aarch64"
+                "images.nix"
                 "firmware"
                 "bsp/target"
               ]
@@ -145,7 +142,7 @@ let
     crate "sgfx-backend-scarlet-maxwell-plugin" {
       name = "sgfx-backend-scarlet-maxwell-plugin-${arch}";
       package = "sgfx-backend-scarlet-maxwell-plugin";
-      cargoHash = "sha256-Al/VRud8y0SRQIt50yazvXO9bcyLXP6B0T6/cvn9+u4=";
+      cargoHash = "sha256-8wK/F+G55DSugNXpG6TXJvOAGJNORPri2+bYkp235PE=";
       libraries = [ "sgfx_scarlet_maxwell" ];
       # The packaged Scarlet std has native objects without LLVM bitcode, so
       # the driver links without cross-crate LTO.
@@ -181,14 +178,14 @@ let
   joycond = crate "joycond" {
     name = "joycond-${arch}";
     package = "joycond";
-    cargoHash = "sha256-W3WwfgXPiJOQmsEqGKQetyZonOOqfZmgwKzlMshPYyA=";
+    cargoHash = "sha256-DACGgaXD/jpR90Ia/XTTFsHTBRPZEYXOhMorKt89xWQ=";
     bins = [ "joycond" ];
   };
 
   joyconManager = crate "joycon-manager" {
     name = "joycon-manager-${arch}";
     package = "joycon-manager";
-    cargoHash = "sha256-Nj1cGL4nDyedSzBRCPaNHqvpMdaopeXx2x3LPks6nPE=";
+    cargoHash = "sha256-RsQISqciDK27HvaOhSAmtfMb+/Rvfot10umN5FGNyRA=";
     bins = [ "joycon-manager" ];
   };
 
@@ -216,7 +213,7 @@ let
         inherit pkgs;
         name = "scarlet-.cargo";
         lockFile = "${scarlet}/${lockFile}";
-        hash = (import "${scarlet}/nix/artifact-hashes.nix").locks.${lockFile};
+        hash = (import "${scarlet}/nix/userspace-hashes.nix").locks.${lockFile};
         fixup = ''
           for ring in $vendor/source-git-*/ring-*; do touch "$ring/.git"; done
         '';
@@ -329,107 +326,43 @@ let
         --source ${pkgs.linkFarm "linux-firmware-gm20b" sources} --install-dir $out
     '';
 
-  bindings =
-    scarlet.packages.${system}.scarlet-artifacts-aarch64.bindings
-    // {
-      "input:switch/sgfx-maxwell" = "${sgfxMaxwell}/sgfx";
-      "input:switch/joycond" = "${joycond}/bin/joycond";
-      "input:switch/joycon-manager" = "${joyconManager}/bin/joycon-manager";
-      "input:switch/video-player" = "${videoPlayer}/bin/video-player";
-      "input:switch/swvctl" = "${swvctl}/bin/swvctl";
-      "input:switch/wifi-firmware" = radioFirmware "wifi";
-      "input:switch/bluetooth-firmware" = radioFirmware "bluetooth";
-      "input:switch/gpu-firmware" = gpuFirmware;
+  # What the bundles (bundles/*.nix) and images.nix are written in: Scarlet's
+  # bundles (`s.scarlet.<name>`), this project's bundles (`s.bundles.<name>`)
+  # and packages, and the directory of the file (`s.here`).
+  scope = {
+    scarlet = scarlet.bundles.${system}.${arch};
+    packages = {
+      inherit
+        sgfxMaxwell
+        joycond
+        joyconManager
+        videoPlayer
+        swvctl
+        gpuFirmware
+        ;
+      wifiFirmware = radioFirmware "wifi";
+      bluetoothFirmware = radioFirmware "bluetooth";
     };
-
-  # `input:` identities and archive URLs the selected images use, following
-  # bundles in this repository and in the bound Scarlet checkout, so that
-  # evaluation names any artifact without a build.
-  # The files the images read: the artifact manifest and the bundles and
-  # copy sources it names.
-  imagePaths = [
-    "${projectDir}/artifact-${arch}"
-    "${projectDir}/bundles"
-    "${projectDir}/rootfs"
-    "/userspace/joycond/stemd.toml"
-    "/drivers/usb/tegra210-xusb/firmware/LICENCE.nvidia"
-  ];
-  imageSource = source imagePaths;
-  # Whether a repository path is part of imageSource.
-  inImageSource =
-    path:
-    lib.any (
-      included:
-      let
-        prefix = toString (root + included);
-      in
-      toString path == prefix || lib.hasPrefix "${prefix}/" (toString path)
-    ) imagePaths;
-  manifest = root + "${projectDir}/artifact-${arch}/scarlet.toml";
-  imageInputs =
-    selected:
-    let
-      bundleFile =
-        file: layer:
-        if layer ? path then
-          dirOf file + "/${builtins.replaceStrings [ "{arch}" ] [ arch ] layer.path}"
-        else if layer.source.git or null == scarletGit && layer.source.rev or null == scarlet.rev then
-          "${scarlet}/${layer.subdir or ""}/${layer.bundle or "bundle.toml"}"
-        else
-          throw "${toString file}: bundle source ${builtins.toJSON layer.source} is not the Scarlet flake input";
-      inputsOf =
-        file: layers:
-        lib.concatMap (
-          layer:
-          if layer.kind == "copy" && lib.hasPrefix "input:" layer.source then
-            [ layer.source ]
-          else if
-            layer.kind == "copy"
-            && (
-              let
-                path = dirOf file + "/${layer.source}";
-              in
-              !builtins.pathExists path || (builtins.isPath path && !inImageSource path)
-            )
-          then
-            throw "${toString file}: copy source ${layer.source} is not in the image source"
-          else if layer.kind == "archive" && builtins.elem arch (layer.architectures or [ arch ]) then
-            [ (builtins.replaceStrings [ "{arch}" ] [ arch ] layer.url) ]
-          else if layer.kind == "bundle" then
-            let
-              path = bundleFile file layer;
-            in
-            inputsOf path (lib.importTOML path).layers or [ ]
-          else if builtins.elem layer.kind [ "cargo" "script" "app" ] then
-            throw "${toString file}: a ${layer.kind} layer has no artifact; use the artifact bundle"
-          else
-            [ ]
-        ) layers;
-      images = (lib.importTOML manifest).images;
-      closure =
-        names:
-        let
-          next = lib.unique (names ++ lib.concatMap (name: images.${name}.deps or [ ]) names);
-        in
-        if next == names then names else closure next;
-    in
-    lib.unique (lib.concatMap (name: inputsOf manifest images.${name}.layers or [ ]) (closure selected));
+    inherit root;
+    bundles = lib.genAttrs [
+      "sgfx-maxwell"
+      "switchvisor"
+      "wifi-firmware"
+      "bluetooth-firmware"
+      "joycon"
+      "nvdec-player"
+      "gpu-firmware"
+      "usb-firmware-license"
+    ] (name: import (root + "${projectDir}/bundles/${name}.nix") (scope // { here = root + "${projectDir}/bundles"; }));
+  };
+  images = import (root + "${projectDir}/images.nix") (scope // { here = root + projectDir; });
 
   image =
-    { images, name }:
-    let
-      used = imageInputs images;
-      unbound = builtins.filter (identity: !(bindings ? ${identity})) used;
-    in
-    if unbound != [ ] then
-      throw "${name}: no artifact for ${lib.concatStringsSep ", " unbound}"
-    else
-      scarlet-sdk.lib.mkImage {
-        inherit pkgs sdk images name;
-        target = "aarch64-unknown-none-elf";
-        bindings = lib.getAttrs used bindings // scarletBinding;
-        project = "${imageSource}${projectDir}/artifact-${arch}";
-      };
+    { select, name }:
+    scarlet-sdk.lib.mkImages {
+      inherit pkgs sdk images select name;
+      target = "aarch64-unknown-none-elf";
+    };
 in
 {
   scarlet-kernel-switch = kernel;
@@ -444,13 +377,13 @@ in
 
   # The initramfs tools/package-l4t.sh packages with the kernel for L4T.
   scarlet-initramfs-switch = image {
-    images = [ "initramfs" ];
+    select = [ "initramfs" ];
     name = "scarlet-initramfs-switch";
   };
 
   # The persistent root filesystem for the existing Scarlet partition.
   scarlet-rootfs-switch = image {
-    images = [ "rootfs" ];
+    select = [ "rootfs" ];
     name = "scarlet-rootfs-switch";
   };
 }

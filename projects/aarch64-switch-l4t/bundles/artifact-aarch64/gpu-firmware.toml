@@ -1,6 +1,0 @@
-# For Nix (nix/packages.nix); keep in step with the legacy bundle in ../
-# ../gpu-firmware.toml: NVIDIA's pinned GM20B firmware.
-[[layers]]
-kind = "copy"
-source = "input:switch/gpu-firmware"
-to = "/"

@@ -57,13 +57,13 @@ responded to input from the wireless controller. [Bluetooth bring-up](docs/input
 The kernel, initramfs and root filesystem are also derivations of this flake.
 They build, but no Nix-built image has been booted on hardware yet.
 The kernel is scarlet-sdk's `lib.mkKernel` over this BSP and its driver
-modules; the images are `lib.mkImage` over
-`projects/aarch64-switch-l4t/artifact-aarch64/scarlet.toml`, which composes
-Scarlet's artifact bundles with this project's
-(`projects/aarch64-switch-l4t/bundles/artifact-aarch64/`). The `scarlet` flake
-input supplies the Scarlet source and the userspace those bundles use; its
-revision must be the one `projects/aarch64-switch-l4t/scarlet.toml` pins, so
-the kernel and the userspace come from one Scarlet.
+modules; the images are `lib.mkImages` over
+`projects/aarch64-switch-l4t/images.nix`, which layers Scarlet's bundles with
+this project's (`projects/aarch64-switch-l4t/bundles/*.nix`) and files. The
+`scarlet` flake input supplies both the kernel source and those bundles (its
+`bundles` output), so the kernel and the userspace come from one Scarlet: the
+kernel revision `projects/aarch64-switch-l4t/scarlet.toml` names is bound to
+that input, and the drivers' Git dependencies on it are patched to it.
 
 ```sh
 nix build .#scarlet-kernel-switch
@@ -81,7 +81,7 @@ Cypress's permission in its `firmware/WHENCE`), and the board NVRAM from
 The GM20B firmware is fetched from NVIDIA's pinned linux-firmware revision.
 L4T packaging (`tools/package-l4t.sh`) and the Switchvisor distribution
 combine the kernel and initramfs with the imported Noble boot stack and still
-run outside Nix. Keep the artifact manifest and bundles in step with
+run outside Nix. Keep `images.nix` and the `.nix` bundles in step with
 `scarlet.toml` and the legacy bundles while the cargo-scarlet build remains.
 
 ## Install and boot
