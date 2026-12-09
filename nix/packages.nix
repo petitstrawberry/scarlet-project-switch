@@ -142,7 +142,7 @@ let
     crate "sgfx-backend-scarlet-maxwell-plugin" {
       name = "sgfx-backend-scarlet-maxwell-plugin-${arch}";
       package = "sgfx-backend-scarlet-maxwell-plugin";
-      cargoHash = "sha256-Al/VRud8y0SRQIt50yazvXO9bcyLXP6B0T6/cvn9+u4=";
+      cargoHash = "sha256-8wK/F+G55DSugNXpG6TXJvOAGJNORPri2+bYkp235PE=";
       libraries = [ "sgfx_scarlet_maxwell" ];
       # The packaged Scarlet std has native objects without LLVM bitcode, so
       # the driver links without cross-crate LTO.
@@ -178,14 +178,14 @@ let
   joycond = crate "joycond" {
     name = "joycond-${arch}";
     package = "joycond";
-    cargoHash = "sha256-W3WwfgXPiJOQmsEqGKQetyZonOOqfZmgwKzlMshPYyA=";
+    cargoHash = "sha256-DACGgaXD/jpR90Ia/XTTFsHTBRPZEYXOhMorKt89xWQ=";
     bins = [ "joycond" ];
   };
 
   joyconManager = crate "joycon-manager" {
     name = "joycon-manager-${arch}";
     package = "joycon-manager";
-    cargoHash = "sha256-Nj1cGL4nDyedSzBRCPaNHqvpMdaopeXx2x3LPks6nPE=";
+    cargoHash = "sha256-RsQISqciDK27HvaOhSAmtfMb+/Rvfot10umN5FGNyRA=";
     bins = [ "joycon-manager" ];
   };
 
