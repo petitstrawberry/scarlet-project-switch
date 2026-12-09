@@ -1,6 +1,0 @@
-# For Nix (nix/packages.nix); keep in step with the legacy bundle in ../
-# ../wifi-firmware.toml: the separately imported, hash-pinned firmware.
-[[layers]]
-kind = "copy"
-source = "input:switch/wifi-firmware"
-to = "/lib/firmware/brcm"

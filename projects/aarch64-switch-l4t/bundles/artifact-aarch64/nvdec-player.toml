@@ -1,7 +1,0 @@
-# For Nix (nix/packages.nix); keep in step with the legacy bundle in ../
-# ../nvdec-player.toml: Scarlet's video player with only the decoders
-# Tegra has, replacing the full bundle's.
-[[layers]]
-kind = "copy"
-source = "input:switch/video-player"
-to = "/bin/video-player"

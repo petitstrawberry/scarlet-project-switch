@@ -1,6 +1,0 @@
-# For Nix (nix/packages.nix); keep in step with the legacy bundle in ../
-# The switchvisor repository's scarlet bundle: its control CLI.
-[[layers]]
-kind = "copy"
-source = "input:switch/swvctl"
-to = "/bin/swvctl"
