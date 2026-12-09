@@ -61,7 +61,8 @@ def main():
     if args.scroll:prepare_scroll(out,args.reuse_input_image)
     image=out/"rootfs.ext2"
     if image.exists():raise ValueError("preserve existing preview evidence before rerunning")
-    subprocess.run(["/bin/cp","-c",str(PROJECT/".scarlet/images/rootfs-switch-full.ext2"),str(image)],check=True)
+    subprocess.run(["/bin/cp","-c",str(console.nix_outputs.rootfs()),str(image)],check=True)
+    image.chmod(0o644)
     service=out/"preview.toml"
     service.write_text('[service.network-settings-preview]\nexec = "/bin/settings --network"\ndepends = ["scarlet-desktop"]\n')
     subprocess.run(["debugfs","-w","-R",f'write "{service}" /etc/stemd.d/services/98-network-settings-preview.toml',str(image)],check=True)

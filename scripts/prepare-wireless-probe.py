@@ -16,10 +16,13 @@ from pathlib import Path
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PROJECT = ROOT / "projects/aarch64-switch-l4t"
+sys.path.insert(0, str(ROOT / "scripts"))
+import nix_outputs  # noqa: E402
 PROBE = ROOT / "tests/wireless-probe"
 
 
@@ -34,7 +37,7 @@ def prepare(output, initialize=False, watchdog_test=False, radio=False, msgbuf=F
     for name in ("bl33.bin", "nx-plat.dtimg"):
         if hashlib.sha256((stack / name).read_bytes()).hexdigest() != pins["files"][name]:
             raise ValueError(f"bootstack hash mismatch: {name}")
-    overlay = PROJECT / ".scarlet/switchvisor/switchroot/scarlet-switchvisor/usb-uart.dtbo"
+    overlay = nix_outputs.usb_uart_overlay()
     if not overlay.is_file():
         raise ValueError("prepare the project's Switchvisor UART overlay first")
     output.mkdir(parents=True)

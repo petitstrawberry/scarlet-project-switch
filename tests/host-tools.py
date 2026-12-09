@@ -69,7 +69,10 @@ class SdInstallTests(unittest.TestCase):
         (self.package / "manifest.json").write_text(json.dumps({"sha256": self.hashes}))
 
     def invoke(self, write=False, console=False, switchvisor=False, l4t=False):
-        argv = ["install-sd.py", "--mount", str(self.volume)]
+        argv = ["install-sd.py", "--mount", str(self.volume),
+                "--console-package", str(self.package),
+                "--switchvisor-package", str(getattr(self, "switchvisor_package", self.package)),
+                "--receipt", str(self.package.parent / "sd-installation.json")]
         if write:
             argv.append("--write")
         if console:
@@ -78,9 +81,7 @@ class SdInstallTests(unittest.TestCase):
             argv.append("--switchvisor")
         if l4t:
             argv.append("--l4t")
-        with patch.object(sd, "CONSOLE_PACKAGE", self.package), \
-                patch.object(sd, "SWITCHVISOR_PACKAGE", getattr(self, "switchvisor_package", self.package)), \
-                patch.object(sd, "validate_mount", return_value="disk99s1"), \
+        with patch.object(sd, "validate_mount", return_value="disk99s1"), \
                 patch("sys.argv", argv), contextlib.redirect_stdout(io.StringIO()):
             sd.main()
 

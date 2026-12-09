@@ -12,10 +12,13 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PROJECT = ROOT / "projects/aarch64-switch-l4t"
+sys.path.insert(0, str(ROOT / "scripts"))
+import nix_outputs  # noqa: E402
 spec = importlib.util.spec_from_file_location("rootfs_install", ROOT/"scripts/install-rootfs.py")
 disk = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(disk)
@@ -61,8 +64,7 @@ def main():
         files["etc/wireless.conf"]=a.profile.resolve(strict=True)
     expected={name:digest(source) for name,source in files.items()}
     owner=a.overlay.stat()
-    for package in ("l4t","switchvisor"):
-        directory=PROJECT/".scarlet"/package
+    for directory in (nix_outputs.build("scarlet-l4t-switch"),nix_outputs.switchvisor()):
         manifest=json.loads((directory/"manifest.json").read_text())
         for name,sha in manifest["sha256"].items():
             if digest(directory/name)!=sha:raise ValueError("boot package hash mismatch")

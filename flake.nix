@@ -99,8 +99,25 @@
           switchvisor-tool = switchvisor;
         } // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin { nxboot = mkNxboot pkgs; }
         // import ./nix/packages.nix {
-          inherit pkgs scarlet scarlet-sdk switchvisor-src;
+          inherit pkgs scarlet scarlet-sdk switchvisor-src switchvisor;
           rustNix = scarlet-rust-toolchain;
+        });
+      # Installs the console and Switchvisor packages on the SD's FAT32
+      # volume (scripts/install-sd.py; a dry run unless given --write).
+      apps = eachSystem (system:
+        let
+          pkgs = pkgsFor system;
+          packages = self.packages.${system};
+        in {
+          install-sd = {
+            type = "app";
+            program = "${pkgs.writeShellScript "install-sd" ''
+              exec ${pkgs.python3}/bin/python3 ${./scripts/install-sd.py} \
+                --console-package ${packages.scarlet-l4t-switch} \
+                --switchvisor-package ${packages.scarlet-switchvisor-switch} "$@"
+            ''}";
+            meta.description = "Install the Scarlet boot files on the Switch's SD";
+          };
         });
       devShells = eachSystem (system:
         let

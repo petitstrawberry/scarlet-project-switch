@@ -23,27 +23,49 @@ new card.
 The Nix environment supports Apple Silicon macOS, AArch64 Linux and x86-64
 Linux. It includes `switchvisorctl`, `switchvisor-tool`, the Switchvisor EL2
 monitor and `minicom`, with Switchvisor pinned in `flake.lock`.
-The ODIN BCM4356 uses PCIe for Wi-Fi and UARTD for Bluetooth. The build
-packages the firmware for both radios in the initramfs and SD rootfs. Import
-both sets from the pinned Switchroot Ubuntu Unity Noble 5.1.2 rootfs before
-building. The directory in the example is the extracted rootfs on the build
-host. The importer also accepts the original archive. [Bluetooth firmware instructions](docs/input.md#bluetooth-firmware)
+The flake builds the kernel, the images and the SD boot packages. The kernel
+is scarlet-sdk's `lib.mkKernel` over this BSP and its driver modules; the
+initramfs and root filesystem are `lib.mkImages` over
+`projects/aarch64-switch-l4t/images.nix`, which layers Scarlet's bundles with
+this project's (`projects/aarch64-switch-l4t/bundles/*.nix`) and files. The
+`scarlet` flake input supplies both the kernel source and those bundles (its
+`bundles` output), so the kernel and the userspace come from one Scarlet: the
+kernel revision `projects/aarch64-switch-l4t/scarlet.toml` names is bound to
+that input, and the drivers' Git dependencies on it are patched to it.
+
+The SD boot packages add the Noble boot stack (BL31, U-Boot and the device
+tree image), which is not redistributable. Import it into the Nix store once
+from the Switchroot Ubuntu Noble 5.1.2 boot directory; the import checks each
+file against `bootstack.json`:
 
 ```sh
-nix develop --accept-flake-config
-
 python3 scripts/prepare-bootstack.py \
   --source "/Volumes/SWITCH SD/switchroot/ubuntu-noble"
-brcm_dir="/path/to/extracted-rootfs/lib/firmware/brcm"
-python3 scripts/import-wifi-firmware.py --radio wifi --directory "$brcm_dir"
-python3 scripts/import-wifi-firmware.py --radio bluetooth --directory "$brcm_dir"
-cargo scarlet image --project projects/aarch64-switch-l4t --release
+
+nix build .#scarlet-kernel-switch      # kernel.elf
+nix build .#scarlet-initramfs-switch   # .scarlet/images/initramfs.cpio
+nix build .#scarlet-rootfs-switch      # .scarlet/images/rootfs-switch-full.ext2
+nix build .#scarlet-l4t-switch         # the console package
+nix build .#scarlet-switchvisor-switch # the Switchvisor package and USB bundle
 ```
 
-The console boot files are written to
-`projects/aarch64-switch-l4t/.scarlet/l4t/`. The import verifies the
-Noble firmware against the checked-in pins and stores it under
-`projects/aarch64-switch-l4t/firmware/bootstack/`, outside build caches.
+The console package (`tools/package_l4t.py`) holds
+`switchroot/scarlet-console/` and `bootloader/ini/L4T-scarlet-console.ini` as
+they go on the SD. The Switchvisor package (`scripts/package-switchvisor.py`)
+adds the Switchvisor SD and USB development entries, with the USB network
+bridge, and `bundle.json` for `switchvisorctl deploy`.
+
+The ODIN BCM4356 uses PCIe for Wi-Fi and UARTD for Bluetooth. The images
+include the firmware for both radios, fetched from the Switchroot sources the
+Noble image packages it from: the Wi-Fi firmware and Bluetooth patch in Intel
+HEX from the Switchroot kernel (distributed under Cypress's permission in its
+`firmware/WHENCE`), and the board NVRAM from `switch-l4t-configs`. Each file
+must match the pin in `wifi-firmware.json` or `bluetooth-firmware.json`. The
+GM20B firmware is fetched from NVIDIA's pinned linux-firmware revision. The
+wireless QA scripts still read the firmware imported locally with
+`scripts/import-wifi-firmware.py`. [Bluetooth firmware instructions](docs/input.md#bluetooth-firmware)
+
+No Nix-built image has been booted on hardware yet.
 
 Settings → Network and `wifictl` control Wi-Fi connections. On a physical
 ODIN Switch, the Bluetooth controller loaded patch build 112 and
@@ -52,38 +74,6 @@ right Joy-Con paired over Bluetooth, established an encrypted connection,
 and appeared as `/dev/gamepad1` alongside the attached rails. The UI
 responded to input from the wireless controller. [Bluetooth bring-up](docs/input.md#bluetooth-on-odin)
 
-### Build with Nix
-
-The kernel, initramfs and root filesystem are also derivations of this flake.
-They build, but no Nix-built image has been booted on hardware yet.
-The kernel is scarlet-sdk's `lib.mkKernel` over this BSP and its driver
-modules; the images are `lib.mkImages` over
-`projects/aarch64-switch-l4t/images.nix`, which layers Scarlet's bundles with
-this project's (`projects/aarch64-switch-l4t/bundles/*.nix`) and files. The
-`scarlet` flake input supplies both the kernel source and those bundles (its
-`bundles` output), so the kernel and the userspace come from one Scarlet: the
-kernel revision `projects/aarch64-switch-l4t/scarlet.toml` names is bound to
-that input, and the drivers' Git dependencies on it are patched to it.
-
-```sh
-nix build .#scarlet-kernel-switch
-nix build .#scarlet-initramfs-switch
-nix build .#scarlet-rootfs-switch
-```
-
-Nix needs no imported firmware. It fetches the radio firmware from the
-Switchroot sources the Noble image packages it from: the Wi-Fi firmware and
-Bluetooth patch in Intel HEX from the Switchroot kernel (distributed under
-Cypress's permission in its `firmware/WHENCE`), and the board NVRAM from
-`switch-l4t-configs`. Each file must match the pin in `wifi-firmware.json` or
-`bluetooth-firmware.json`.
-
-The GM20B firmware is fetched from NVIDIA's pinned linux-firmware revision.
-L4T packaging (`tools/package-l4t.sh`) and the Switchvisor distribution
-combine the kernel and initramfs with the imported Noble boot stack and still
-run outside Nix. Keep `images.nix` and the `.nix` bundles in step with
-`scarlet.toml` and the legacy bundles while the cargo-scarlet build remains.
-
 ## Install and boot
 
 Prepare the [SD root filesystem](docs/storage.md#root-filesystem) before
@@ -91,8 +81,8 @@ booting the console. On macOS, install the boot files to the mounted FAT32
 partition, checking the dry-run output before writing:
 
 ```sh
-python3 scripts/install-sd.py --console --mount "/Volumes/SWITCH SD"
-python3 scripts/install-sd.py --console --mount "/Volumes/SWITCH SD" --write
+nix run .#install-sd -- --console --mount "/Volumes/SWITCH SD"
+nix run .#install-sd -- --console --mount "/Volumes/SWITCH SD" --write
 diskutil eject "/Volumes/SWITCH SD"
 ```
 
@@ -123,8 +113,8 @@ tests/                                host, QEMU and manual device checks
 docs/                                 usage guides and design references
 ```
 
-Build outputs and local logs live under ignored `.scarlet/`, `.cache/`
-and `target/` directories.
+Local logs and QA outputs live under ignored `.scarlet/`, `.cache/` and
+`target/` directories.
 
 ## Linux-ABI Vulkan ICD
 

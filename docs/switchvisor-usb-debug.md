@@ -23,19 +23,19 @@ See [input and RTC](input.md) for the other UART consumers.
 Run from this repository. The Nix shell provides `switchvisorctl`,
 `switchvisor-tool`, the compiled EL2 monitor and USB overlays, and `minicom`.
 On macOS it also provides `nxboot`. No separate Switchvisor checkout is needed.
-Build the normal console package first if its kernel or initramfs changed:
+With the Noble boot stack imported (see the [README](../README.md#build)),
+build the Switchvisor package; it builds the console package it depends on:
 
 ```sh
-nix develop --accept-flake-config
-scripts/build-console.sh
-python3 scripts/package-switchvisor.py
+nix build .#scarlet-switchvisor-switch
 ```
 
-The packager combines the Nix-built monitor with the pinned Noble U-Boot as
-the EL1 guest twice: fallback-enabled for normal SD boot, and `--no-fallback`
-for development. It verifies the pinned U-Boot and bootstack, console image
-hashes, USB settings and the distinct fallback policies. Both entries go into
-one SD package under `projects/aarch64-switch-l4t/.scarlet/switchvisor/`.
+The packager (`scripts/package-switchvisor.py`) combines the Nix-built
+monitor with the pinned Noble U-Boot as the EL1 guest twice: fallback-enabled
+for normal SD boot, and `--no-fallback` for development. It verifies the
+pinned U-Boot and bootstack, console image hashes, USB settings and the
+distinct fallback policies. Both entries go into one SD package, the
+derivation's output.
 
 The normal entry starts U-Boot after the USB preboot window (currently two
 seconds), then reads `uImage` and `initramfs` from `/switchroot/scarlet-console/`.
@@ -60,13 +60,9 @@ Switchvisor predates this parameter and supports resident operation only.
 
 ### USB network profile
 
-Select the network-enabled profile explicitly:
-
-```sh
-python3 scripts/package-switchvisor.py --usb-net
-```
-
-The packager reads `usb_net.enabled` from the Switchvisor manifest. For this
+`scarlet-switchvisor-switch` is the network-enabled profile
+(`package-switchvisor.py --usb-net`); `scarlet-switchvisor-switch-uart` is the
+UART-only one. The packager reads `usb_net.enabled` from the Switchvisor manifest. For this
 profile it requires and installs both `usb-net.dtbo` and `usb-uart.dtbo`, and
 enables the network overlay in `boot.scr`. A UART-only build leaves networking
 disabled. Reinstall the SD package when changing profiles; uploading a guest
@@ -149,8 +145,8 @@ With the FAT32 Switch SD mounted, install both `SCR-SWV` and `SCR-SWD`.
 The separate Switchvisor project uses `SWV-NX`; Hekate IDs must be unique:
 
 ```sh
-python3 scripts/install-sd.py --mount "/Volumes/SWITCH SD" --switchvisor
-python3 scripts/install-sd.py --mount "/Volumes/SWITCH SD" --switchvisor --write
+nix run .#install-sd -- --mount "/Volumes/SWITCH SD" --switchvisor
+nix run .#install-sd -- --mount "/Volumes/SWITCH SD" --switchvisor --write
 diskutil eject "/Volumes/SWITCH SD"
 ```
 
@@ -160,7 +156,8 @@ entries together. Dependency validation completes before any writes.
 
 The installer verifies the SD layout and hashes of the existing Stock,
 Kubuntu, Scarlet console, and diagnostic entries before and after copying.
-The installation receipt is written to the project's generated state.
+The installation receipt is written to `.scarlet/sd-installation.json`
+(`--receipt` chooses another path).
 
 For normal SD boot, select **switchvisor** in Hekate. For USB development,
 select **switchvisor-dev**, or put the Switch in RCM and use the Hekate payload that
@@ -173,7 +170,7 @@ scripts/start-switchvisor.py /path/to/hekate.bin
 ```
 
 The launcher selects `SCR-SWD`, waits up to 60 seconds for the guest CDC port,
-deploys the existing guest bundle, and opens minicom at 115200 baud. Capture
+deploys the Switchvisor package's guest bundle, and opens minicom at 115200 baud. Capture
 starts when minicom opens, after deployment, and is saved under
 `projects/aarch64-switch-l4t/.scarlet/logs/`. Exit with **Ctrl-A, X**.
 Use `--console /dev/cu.usbmodem...` if the guest port has another name;
@@ -184,8 +181,7 @@ The equivalent individual commands are:
 
 ```sh
 nxboot --hekate id SCR-SWD /path/to/hekate.bin
-switchvisorctl deploy \
-  projects/aarch64-switch-l4t/.scarlet/switchvisor/bundle.json
+switchvisorctl deploy "$(nix build --no-link --print-out-paths .#scarlet-switchvisor-switch)/bundle.json"
 ```
 
 `deploy` verifies CRC32 for every uploaded image, commits the bundle, and
@@ -210,23 +206,24 @@ After `reboot-rcm`, wait for the Switch to appear in RCM, then repeat the
 Keep the GDB-disabled profile for ordinary use; select another profile explicitly
 when debugging the monitor.
 
-Rebuild the Scarlet console package and rerun `package-switchvisor.py` after
-changing the kernel or initramfs. The resulting bundle transfers the new
-images over USB; the SD development entry does not need rewriting unless its
+Rebuild `scarlet-switchvisor-switch` after changing the kernel or
+initramfs. Its bundle transfers the new images over USB; the SD development entry does not need rewriting unless its
 BL33, boot script, overlay, or bootstack changed. To update normal SD boot too,
-install the console package's new kernel/initramfs (or use `--l4t`). Changing
-between SD-root and initramfs-dev profiles also requires reinstalling the boot
-scripts so their root arguments match the selected profile.
+install the console package's new kernel/initramfs (or use `--l4t`).
+`package_l4t.py --initramfs-profile initramfs-dev` packages a boot script
+without the SD root; no flake output builds the RAM development initramfs it
+needs, so the packages are SD-root. Changing profiles also requires
+reinstalling the boot scripts so their root arguments match.
 
 ## Kernel and initramfs iteration
 
 With the full SD distribution installed, rebuild only the boot image:
 
 ```sh
-cargo scarlet image --project projects/aarch64-switch-l4t --release --image initramfs
+bundle="$(nix build --no-link --print-out-paths .#scarlet-switchvisor-switch)/bundle.json"
 switchvisorctl reboot-rcm
 nxboot --hekate id SCR-SWD /path/to/hekate.bin
-switchvisorctl deploy projects/aarch64-switch-l4t/.scarlet/switchvisor/bundle.json
+switchvisorctl deploy "$bundle"
 ```
 
 The existing SD full root remains the userspace distribution. A RAM desktop
@@ -246,6 +243,9 @@ with fallback enabled and one with `--no-fallback`, then pass both:
 
 ```sh
 python3 scripts/package-switchvisor.py \
+  --console "$(nix build --no-link --print-out-paths .#scarlet-l4t-switch)" \
+  --bootstack "$(nix build --no-link --print-out-paths .#switch-bootstack)" \
+  --output .scarlet/switchvisor \
   --switchvisor-dist /path/to/sd-distribution \
   --switchvisor-dev-dist /path/to/development-distribution
 ```

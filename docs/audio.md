@@ -49,8 +49,7 @@ timeout; a successful halt is required before reconfiguration can reuse it.
 The console project enables the audio module. Build normally:
 
 ```sh
-nix develop --command cargo scarlet build \
-  --project projects/aarch64-switch-l4t --release
+nix build .#scarlet-kernel-switch
 ```
 
 Use [audio-qa](../tests/audio-qa/README.md) for the manual stereo, resampling

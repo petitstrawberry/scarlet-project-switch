@@ -32,7 +32,7 @@ limitations and source references here. Update the relevant guide when
 behavior changes.
 
 Per-run progress notes, screenshots, serial logs, benchmark samples, artifact
-hashes and verification receipts belong under ignored `.cache/` or the
-project's generated `.scarlet/` directory. Use issues and pull requests for
+hashes and verification receipts belong under ignored `.cache/` or
+`.scarlet/` directories. Use issues and pull requests for
 work tracking. Retain only the lasting conclusion in the appropriate guide;
 the README should link to instructions readers can use.

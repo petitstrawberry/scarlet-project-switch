@@ -64,14 +64,13 @@ The Scarlet allocation is 4 GiB at byte range
 
 ## Root filesystem
 
-The console manifest defines an ext2 image at
-`projects/aarch64-switch-l4t/.scarlet/images/rootfs-switch-full.ext2`.
-Its layers use `Scarlet/bundles/full/bundle.toml` with the project's pinned
-application sources, NVDEC player, GM20B firmware and board configuration
-under `rootfs/`. The initramfs contains only the standard `base` and
-`cli-utils` bundles plus the GPU firmware; the desktop is loaded from ext2.
-`scripts/build-console.sh` builds both image sections and packages the boot
-files. Use the resulting ext2 image as the source for rootfs installation.
+`nix build .#scarlet-rootfs-switch` builds the ext2 image,
+`.scarlet/images/rootfs-switch-full.ext2` in its output. `images.nix` layers
+Scarlet's `full` bundle with the project's NVDEC player, GM20B firmware and
+board configuration under `rootfs/`. The initramfs contains the standard
+`base`, `cli-utils`, wireless and Bluetooth bundles plus the firmware; the
+desktop is loaded from ext2. Use the ext2 image as the source for rootfs
+installation.
 
 Before deploying, prepare a sector-aligned ext2 image that fits p4. If
 expanding an image to use the entire partition, resize the image file and

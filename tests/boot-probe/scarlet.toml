@@ -12,25 +12,3 @@ source = { git = "https://github.com/petitstrawberry/Scarlet", rev = "776a60176c
 features = { linux-boot = true, limine = false, hypervisor = false, network = true, user-fpu = true, user-vector = true }
 
 [modules]
-
-[images.initramfs]
-format = "newc"
-output = ".scarlet/images/initramfs.cpio"
-
-[[images.initramfs.layers]]
-kind = "cargo"
-source = { git = "https://github.com/petitstrawberry/Scarlet", rev = "776a60176c6d16e31b62858ae24f54eec24b2e74" }
-subdir = "user/scarlet-ld"
-package = "scarlet-ld"
-bin = "scarlet-ld"
-to = "/bin/scarlet-ld"
-
-[[images.initramfs.layers]]
-kind = "cargo"
-source = "../../userspace/switch-init"
-package = "switch-init"
-bin = "switch-init"
-to = "/init"
-
-[hooks.post-image]
-command = "package.py"

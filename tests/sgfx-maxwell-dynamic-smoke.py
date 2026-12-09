@@ -191,12 +191,14 @@ def main():
     parser.add_argument("--scarlet-source", type=Path, required=True)
     parser.add_argument("--sgfx-source", type=Path, required=True)
     parser.add_argument("--library", type=Path, default=ROOT / "projects/aarch64-switch-l4t/.scarlet/sgfx-maxwell/libsgfx_scarlet_maxwell.so")
-    parser.add_argument("--kernel", type=Path, default=ROOT / "tests/boot-probe/bsp/target/aarch64-switch-none-elf/release/scarlet")
+    parser.add_argument("--kernel", type=Path, help="kernel ELF (default: nix build .#switch-boot-probe-kernel)")
     parser.add_argument("--loader", type=Path, help="reuse a built pinned interpreter instead of building one")
     parser.add_argument("--output", type=Path, default=ROOT / ".cache/qa/sgfx-maxwell-dynamic")
     parser.add_argument("--timeout", type=float, default=30)
     parser.add_argument("--prepare-only", action="store_true")
     args = parser.parse_args()
+    if args.kernel is None:
+        args.kernel = module("nix_outputs", ROOT / "scripts/nix_outputs.py").build("switch-boot-probe-kernel") / "kernel.elf"
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     (output / "result.json").write_text('{"result":"PREPARING"}\n')

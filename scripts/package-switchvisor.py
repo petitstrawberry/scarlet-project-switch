@@ -13,8 +13,6 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PROJECT = ROOT / "projects/aarch64-switch-l4t"
-CONSOLE = PROJECT / ".scarlet/l4t"
-OUTPUT = PROJECT / ".scarlet/switchvisor"
 BOOT_DIRECTORY = "switchroot/scarlet-switchvisor"
 DEV_BOOT_DIRECTORY = "switchroot/scarlet-switchvisor-dev"
 SOURCE_DIRECTORY = "switchroot/scarlet-console"
@@ -39,14 +37,13 @@ def verified(path, expected):
     return path
 
 
-def build_distribution(destination, usb_net, *, development=False):
-    """Combine the Nix-built monitor with the locally imported bootstack."""
+def build_distribution(destination, usb_net, bootstack, *, development=False):
+    """Combine the Nix-built monitor with the Noble bootstack."""
     data = os.environ.get("SWITCHVISOR_DATA")
     if not data:
         raise ValueError("enter nix develop, or provide --switchvisor-dist for a custom build")
     data = Path(data)
     destination.mkdir(parents=True, exist_ok=True)
-    bootstack = PROJECT / "firmware/bootstack"
     command = ["switchvisor-tool", "pack-payload", str(data / "bootstrap.raw"),
                str(bootstack), str(bootstack / "bl33.bin"), "0x68200",
                str(destination / "bl33.bin"), "--usb-uart", "--usb-control"]
@@ -66,6 +63,11 @@ def build_distribution(destination, usb_net, *, development=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--console", type=Path, required=True,
+                        help="the L4T console package (the scarlet-l4t-switch output)")
+    parser.add_argument("--bootstack", type=Path, required=True,
+                        help="directory with the bootstack.json files")
+    parser.add_argument("--output", type=Path, required=True)
     profile = parser.add_mutually_exclusive_group()
     profile.add_argument("--switchvisor-dist", type=Path,
                          help="custom fallback-enabled distribution; requires --switchvisor-dev-dist")
@@ -76,17 +78,17 @@ def main():
     args = parser.parse_args()
     if bool(args.switchvisor_dist) != bool(args.switchvisor_dev_dist):
         parser.error("provide both --switchvisor-dist and --switchvisor-dev-dist for custom builds")
-    OUTPUT.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="switchvisor-build-", dir=OUTPUT.parent) as temporary:
+    bootstack = args.bootstack.resolve()
+    with tempfile.TemporaryDirectory(prefix="switchvisor-build-") as temporary:
         if args.switchvisor_dist:
             dist = args.switchvisor_dist.resolve()
             dev_dist = args.switchvisor_dev_dist.resolve()
         else:
             dist = Path(temporary) / "sd"
             dev_dist = Path(temporary) / "dev"
-            build_distribution(dist, args.usb_net)
-            build_distribution(dev_dist, args.usb_net, development=True)
-        package_distribution(dist, dev_dist)
+            build_distribution(dist, args.usb_net, bootstack)
+            build_distribution(dev_dist, args.usb_net, bootstack, development=True)
+        package_distribution(dist, dev_dist, args.console.resolve(), bootstack, args.output)
 
 
 def validate_distribution(dist, pins, *, development):
@@ -107,19 +109,20 @@ def validate_distribution(dist, pins, *, development):
     return switchvisor
 
 
-def package_distribution(dist, dev_dist):
-    console = json.loads((CONSOLE / "manifest.json").read_text())
+def package_distribution(dist, dev_dist, console_package, bootstack, output):
+    """Write the package to output, replacing it only when every input checks."""
+    console = json.loads((console_package / "manifest.json").read_text())
     initramfs_dev = console.get("initramfs_profile") == "initramfs-dev"
     pins = json.loads((PROJECT / "bootstack.json").read_text())["files"]
     switchvisor = validate_distribution(dist, pins, development=False)
     development = validate_distribution(dev_dist, pins, development=True)
     if bool((switchvisor.get("usb_net") or {}).get("enabled")) != bool((development.get("usb_net") or {}).get("enabled")):
         raise ValueError("SD and development distributions must use the same USB network profile")
-    verified(PROJECT / "firmware/bootstack/bl33.bin", pins["bl33.bin"])
+    bl33 = verified(bootstack / "bl33.bin", pins["bl33.bin"])
     sources = {}
     for name in ("bl31.bin", "nx-plat.dtimg", "uImage", "initramfs"):
         relative = f"{SOURCE_DIRECTORY}/{name}"
-        sources[name] = verified(CONSOLE / relative, console["sha256"][relative])
+        sources[name] = verified(console_package / relative, console["sha256"][relative])
     usb_net = switchvisor.get("usb_net") or {"enabled": False}
     overlay_names = ["usb-uart.dtbo"]
     if usb_net.get("enabled"):
@@ -129,8 +132,9 @@ def package_distribution(dist, dev_dist):
             if not (directory / name).is_file():
                 raise ValueError(f"missing Switchvisor overlay: {directory / name}")
 
-    OUTPUT.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="switchvisor-package-", dir=OUTPUT.parent) as temporary:
+    output = Path(output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="switchvisor-package-") as temporary:
         staging = Path(temporary)
         for directory, boot_directory, entry_file, uploaded in (
             (dist, BOOT_DIRECTORY, ENTRY_FILE, False),
@@ -165,14 +169,15 @@ def package_distribution(dist, dev_dist):
             shutil.copyfile(PROJECT / "bootloader" / Path(entry_file).name, entry)
         hashes = {str(path.relative_to(staging)): digest(path)
                   for path in sorted(staging.rglob("*")) if path.is_file()}
+        # The images stay in their own packages; switchvisorctl reads
+        # absolute paths as they are.
         bundle = {
             "version": 1,
             "entry": "0xaa000000",
             "images": [
-                {"path": "../../firmware/bootstack/bl33.bin", "address": "0xaa000000",
-                 "runtime_size": "0x68200"},
-                {"path": f"../l4t/{SOURCE_DIRECTORY}/uImage", "address": "0xa0000000"},
-                {"path": f"../l4t/{SOURCE_DIRECTORY}/initramfs", "address": "0x92000000"},
+                {"path": str(bl33), "address": "0xaa000000", "runtime_size": "0x68200"},
+                {"path": str(sources["uImage"]), "address": "0xa0000000"},
+                {"path": str(sources["initramfs"]), "address": "0x92000000"},
             ],
         }
         (staging / "bundle.json").write_text(json.dumps(bundle, indent=2) + "\n")
@@ -204,11 +209,11 @@ def package_distribution(dist, dev_dist):
             "sha256": hashes,
         }
         (staging / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
-        if OUTPUT.exists():
-            shutil.rmtree(OUTPUT)
-        shutil.copytree(staging, OUTPUT)
-    print(f"Switchvisor SD + development package: {OUTPUT}")
-    print(f"USB bundle (use development entry SCR-SWD): {OUTPUT / 'bundle.json'}")
+        if output.exists():
+            shutil.rmtree(output)
+        shutil.copytree(staging, output)
+    print(f"Switchvisor SD + development package: {output}")
+    print(f"USB bundle (use development entry SCR-SWD): {output / 'bundle.json'}")
 
 
 if __name__ == "__main__":

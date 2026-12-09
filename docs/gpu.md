@@ -41,15 +41,9 @@ command execution is admitted.
 
 Pinned NVIDIA firmware boots ACR/PMU and authenticated FECS; GPCCS follows
 the nonsecure loading path. Valid firmware-owned WPR bounds and a completed
-golden-context save are required. Prepare firmware before building:
-
-```sh
-python3 scripts/prepare-gm20b-firmware.py --download
-scripts/build-console.sh
-```
-
-Offline preparation accepts `--source /path/to/linux-firmware`.
-The project's `gpu-firmware.json` pins file sizes and hashes, including
+golden-context save are required. The images include the firmware, which
+`scripts/prepare-gm20b-firmware.py` reconstructs from NVIDIA's pinned
+linux-firmware (`nix build .#switch-gm20b-firmware`). The project's `gpu-firmware.json` pins file sizes and hashes, including
 NVIDIA's redistribution license. The
 [shader pack](../shared/maxwell-shader-pack/README.md) records shader sources
 and generated Maxwell SASS provenance.
