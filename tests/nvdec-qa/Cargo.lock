@@ -13,17 +13,17 @@ dependencies = [
 [[package]]
 name = "scarlet-abi"
 version = "1.0.0"
-source = "git+https://github.com/petitstrawberry/Scarlet?rev=bd73e22f51de4bd4f3c3b0317f65fd19bdd6569e#bd73e22f51de4bd4f3c3b0317f65fd19bdd6569e"
+source = "git+https://github.com/petitstrawberry/Scarlet?rev=10e2f6126314bbebe562e3ba552210935dc1e6ba#10e2f6126314bbebe562e3ba552210935dc1e6ba"
 
 [[package]]
 name = "scarlet-codecs"
 version = "1.0.0"
-source = "git+https://github.com/petitstrawberry/Scarlet?rev=bd73e22f51de4bd4f3c3b0317f65fd19bdd6569e#bd73e22f51de4bd4f3c3b0317f65fd19bdd6569e"
+source = "git+https://github.com/petitstrawberry/Scarlet?rev=10e2f6126314bbebe562e3ba552210935dc1e6ba#10e2f6126314bbebe562e3ba552210935dc1e6ba"
 
 [[package]]
 name = "scarlet-os"
 version = "1.0.0"
-source = "git+https://github.com/petitstrawberry/Scarlet?rev=bd73e22f51de4bd4f3c3b0317f65fd19bdd6569e#bd73e22f51de4bd4f3c3b0317f65fd19bdd6569e"
+source = "git+https://github.com/petitstrawberry/Scarlet?rev=10e2f6126314bbebe562e3ba552210935dc1e6ba#10e2f6126314bbebe562e3ba552210935dc1e6ba"
 dependencies = [
  "scarlet-abi",
  "scarlet-sys",
@@ -32,7 +32,7 @@ dependencies = [
 [[package]]
 name = "scarlet-sys"
 version = "1.0.0"
-source = "git+https://github.com/petitstrawberry/Scarlet?rev=bd73e22f51de4bd4f3c3b0317f65fd19bdd6569e#bd73e22f51de4bd4f3c3b0317f65fd19bdd6569e"
+source = "git+https://github.com/petitstrawberry/Scarlet?rev=10e2f6126314bbebe562e3ba552210935dc1e6ba#10e2f6126314bbebe562e3ba552210935dc1e6ba"
 dependencies = [
  "scarlet-abi",
 ]
@@ -40,7 +40,7 @@ dependencies = [
 [[package]]
 name = "scarlet-video-client"
 version = "1.0.0"
-source = "git+https://github.com/petitstrawberry/Scarlet?rev=bd73e22f51de4bd4f3c3b0317f65fd19bdd6569e#bd73e22f51de4bd4f3c3b0317f65fd19bdd6569e"
+source = "git+https://github.com/petitstrawberry/Scarlet?rev=10e2f6126314bbebe562e3ba552210935dc1e6ba#10e2f6126314bbebe562e3ba552210935dc1e6ba"
 dependencies = [
  "scarlet-abi",
  "scarlet-codecs",

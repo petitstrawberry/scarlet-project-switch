@@ -7,13 +7,13 @@
   };
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
-    scarlet-rust-toolchain.url = "github:petitstrawberry/scarlet-rust-nix/23eddebf54975a4f962c32c2e4fc51f8f2182c1b";
-    scarlet-sdk = {
-      url = "github:petitstrawberry/scarlet-sdk/d3364d1983d00c06daa6d7c26f298b9d7b9f317a";
-      inputs.nixpkgs.follows = "nixpkgs";
-      inputs.scarlet-rust-toolchain.follows = "scarlet-rust-toolchain";
-    };
+    # The Scarlet revision the kernel and userspace come from; it must match
+    # the revision projects/aarch64-switch-l4t pins. The SDK, toolchain and
+    # package set are Scarlet's own, so its cached builds are reused.
+    scarlet.url = "github:petitstrawberry/Scarlet/10e2f6126314bbebe562e3ba552210935dc1e6ba";
+    nixpkgs.follows = "scarlet/nixpkgs";
+    scarlet-rust-toolchain.follows = "scarlet/scarlet-rust-toolchain";
+    scarlet-sdk.follows = "scarlet/scarlet-sdk";
     vulkan-headers-src = {
       url = "github:KhronosGroup/Vulkan-Headers/c46850864f4661461b0f6cb9922c058ffea4915e";
       flake = false;
@@ -26,7 +26,7 @@
     };
   };
 
-  outputs = { self, nixpkgs, scarlet-rust-toolchain, scarlet-sdk, rust-overlay, switchvisor-src, vulkan-headers-src, llvm-libc-src, ... }:
+  outputs = { self, nixpkgs, scarlet, scarlet-rust-toolchain, scarlet-sdk, rust-overlay, switchvisor-src, vulkan-headers-src, llvm-libc-src, ... }:
     let
       systems = [ "aarch64-darwin" "aarch64-linux" "x86_64-linux" ];
       eachSystem = nixpkgs.lib.genAttrs systems;
@@ -97,7 +97,11 @@
           inherit switchvisor;
           switchvisorctl = switchvisor;
           switchvisor-tool = switchvisor;
-        } // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin { nxboot = mkNxboot pkgs; });
+        } // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin { nxboot = mkNxboot pkgs; }
+        // import ./nix/packages.nix {
+          inherit pkgs scarlet scarlet-sdk switchvisor-src;
+          rustNix = scarlet-rust-toolchain;
+        });
       devShells = eachSystem (system:
         let
           pkgs = pkgsFor system;
