@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Package a physical-link Scarlet Image for the inspected Noble U-Boot."""
+"""Package a Scarlet Image for the inspected Noble U-Boot."""
 import argparse
 import gzip
 import hashlib
@@ -15,6 +15,10 @@ import zlib
 
 PROJECT = Path(__file__).resolve().parents[1]
 LOAD = 0x80200000
+# The kernel's virtual address, which the ELF is linked at.
+LINK = 0xffffffff80000000
+# Room after the image in which its entry moves it to a 2 MiB boundary.
+MOVE = 0x200000
 MAGIC = 0x27051956
 
 def legacy_image(payload, kind, name, load=0, entry=0, compression=0, arch=22):
@@ -34,26 +38,26 @@ def validate_image(image, elf):
         raise ValueError("expected AArch64 ELF")
     entry, phoff = struct.unpack_from("<QQ", elf, 24)
     phsize, phcount = struct.unpack_from("<HH", elf, 54)
-    if entry != LOAD or phsize != 56:
+    if entry != LINK or phsize != 56:
         raise ValueError("ELF entry or program header size violates the BSP contract")
     segments = []
     for index in range(phcount):
         kind, flags, offset, vaddr, paddr, filesz, memsz, align = struct.unpack_from("<II6Q", elf, phoff + index * phsize)
         if kind == 1:
-            if vaddr != paddr or paddr < LOAD:
-                raise ValueError("kernel must be physically linked with identity load segments")
-            segments.append((paddr, memsz))
-    if not segments or min(start for start, _ in segments) != LOAD:
-        raise ValueError("kernel's first load segment must begin at 0x80200000")
+            if vaddr < LINK:
+                raise ValueError("kernel has a load segment below its virtual base")
+            segments.append((vaddr, memsz))
+    if not segments or min(start for start, _ in segments) != LINK:
+        raise ValueError(f"kernel's first load segment must begin at {LINK:#x}")
     if len(image) < 64 or image[56:60] != b"ARM\x64":
         raise ValueError("missing Linux arm64 Image header")
     text_offset, image_size, flags = struct.unpack_from("<3Q", image, 8)
-    if text_offset != 0x200000 or flags != 2:
+    if text_offset != 0x200000 or flags != 0xa:
         raise ValueError("Image placement/page-size flags violate the BSP contract")
     if not len(image) <= image_size < 0x8d000000 - LOAD:
         raise ValueError("Image size exceeds the DTB boundary or omits file data")
-    if max(start + size for start, size in segments) != LOAD + image_size:
-        raise ValueError("Image size does not cover exactly the ELF runtime reservation")
+    if max(start + size for start, size in segments) + MOVE != LINK + image_size:
+        raise ValueError("Image size is not the ELF runtime reservation and the room for the move")
     return image_size
 
 def main():
@@ -124,6 +128,7 @@ def main():
             "initramfs_size": initrd.stat().st_size,
             "initramfs_profile": initramfs_profile,
             "kernel_load": hex(LOAD), "kernel_entry": hex(LOAD),
+            "kernel_virtual_base": hex(LINK),
             "text_offset": "0x200000", "image_runtime_size": image_size,
             "dtb_selection_buffer": "0x8d000000",
             "initramfs_load_buffer": "0x92000000",

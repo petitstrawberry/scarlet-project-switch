@@ -1,4 +1,8 @@
 // QEMU loader supplies PC, not the Linux x0 contract. Simulate that handoff.
+// Where the Image is loaded.
+.ifndef IMAGE_BASE
+.equ IMAGE_BASE, 0x80200000
+.endif
 .text
 .global _start
 _start:
@@ -47,7 +51,7 @@ _start:
     mov x1, xzr
     mov x2, xzr
     mov x3, xzr
-    ldr x4, =0x80200000
+    ldr x4, =IMAGE_BASE
     br x4
 parked_secondary:
     wfe

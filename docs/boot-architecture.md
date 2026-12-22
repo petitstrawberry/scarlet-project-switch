@@ -29,6 +29,7 @@ carveouts. Usable RAM must come from that patched DTB.
 | --- | --- |
 | DRAM placement base | `0x80000000` |
 | Scarlet load and entry | `0x80200000` |
+| Scarlet virtual base | `0xffffffff80000000` (a virtual address) |
 | Linux Image text_offset | `0x200000` |
 | Selected DTB | `0x8d000000`, expanded by 16 KiB |
 | Initramfs loading buffer | `0x92000000` |
@@ -38,9 +39,11 @@ carveouts. Usable RAM must come from that patched DTB.
 | Existing BL33 | `0xaa000000` |
 | Inherited framebuffer | `0xf5a00000`, 720 × 1280, stride 2880 |
 
-The linker and packager require a physically linked AArch64 ELF whose
-complete runtime extent, including BSS, ends before the DTB buffer.
-The Image header records this extent. The allocated `.ksym` sidecar at
+The kernel is linked at its virtual base. Its entry runs at the load address,
+moves the image to the next 2 MiB boundary if it is not at one, and maps it at
+the virtual base before any Rust code runs. The linker and packager require
+that the complete runtime extent, including BSS and 2 MiB for the move, ends
+before the DTB buffer. The Image header records this extent. The allocated `.ksym` sidecar at
 address zero is excluded from the flat Image.
 
 The legacy Kernel image contains gzip-compressed Image bytes. The legacy
@@ -53,9 +56,10 @@ Scarlet relocates these inputs after reserving its runtime memory.
 
 The [Linux arm64 boot protocol](https://docs.kernel.org/arch/arm64/booting.html)
 supplies an aligned physical FDT in x0, EL1 or EL2, MMU/data cache off and
-interrupts masked. The BSP captures the entry EL, initializes its stack and
-BSS, validates the FDT and reports through the early framebuffer before
-entering Scarlet's Linux bootstrap. Secondary CPUs use the common
+interrupts masked. The BSP records the entry EL and enters Scarlet's Linux
+bootstrap, which drops to EL1, maps the image and calls the BSP back. The BSP
+then validates the FDT, maps the early framebuffer and UART, reports through
+them and goes on to the kernel. Secondary CPUs use the common
 [PSCI startup path](cpu.md).
 
 The early framebuffer parser bounds dimensions, stride, format and arithmetic

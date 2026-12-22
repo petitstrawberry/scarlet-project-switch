@@ -1,18 +1,19 @@
 use core::arch::{asm, naked_asm};
 use scarlet_modules::scarlet;
+use scarlet::arch::aarch64::boot::linux::{board_image_entry, linux_image_entry};
 
-#[repr(C, align(16))]
-struct BootStack([u8; 64 * 1024]);
-
-// Initialized data survives the kernel's subsequent BSS clearing.
-#[unsafe(link_section = ".data.switch_boot_stack")]
-static mut SWITCH_BOOT_STACK: BootStack = BootStack([0xa5; 64 * 1024]);
+/// The exception level the firmware entered at, which Scarlet's entry may
+/// leave. Initialized data survives the kernel's subsequent BSS clearing.
+#[unsafe(link_section = ".data.switch_entry_el")]
+static mut SWITCH_ENTRY_EL: usize = 0;
 
 #[unsafe(link_section = ".scarlet_ksyms")]
 #[used]
 static KSYM_PLACEHOLDER: [u64; 65536] = [0; 65536];
 
-/// Physical-link arm64 Image header; the legacy uImage load/entry are identical.
+/// arm64 Image header. The flags declare a 4 KiB kernel that may be placed
+/// anywhere, and the size includes the 2 MiB in which Scarlet's entry moves
+/// the image to a 2 MiB boundary.
 #[unsafe(link_section = ".head.text.switch_header")]
 #[unsafe(export_name = "_switch_head")]
 #[unsafe(naked)]
@@ -21,8 +22,8 @@ pub extern "C" fn image_head() -> ! {
         "b {entry}",
         ".word 0",
         ".quad 0x200000",
-        ".quad __KERNEL_IMAGE_SIZE",
-        ".quad 0x2",
+        ".quad __KERNEL_IMAGE_SIZE + 0x200000",
+        ".quad 0xa",
         ".quad 0", ".quad 0", ".quad 0",
         ".word 0x644d5241",
         ".word 0",
@@ -30,7 +31,11 @@ pub extern "C" fn image_head() -> ! {
     );
 }
 
-/// Capture the incoming EL before Scarlet's Linux bootstrap drops EL2 to EL1.
+/// Records the incoming EL and hands over to Scarlet's Linux bootstrap, which
+/// moves and maps the image and then enters [`switch_entry`].
+///
+/// It runs at the physical load address, so it uses only PC-relative
+/// addresses. It parks unless the MMU and the data cache are off.
 #[unsafe(link_section = ".head.text.switch_entry")]
 #[unsafe(naked)]
 pub extern "C" fn image_entry() -> ! {
@@ -49,28 +54,33 @@ pub extern "C" fn image_entry() -> ! {
         "2:",
         "tbnz x2, #0, 3f",
         "tbnz x2, #2, 3f",
-        "msr spsel, #1",
-        "adrp x2, {stack}",
-        "add x2, x2, :lo12:{stack}",
-        "add x2, x2, #16, lsl #12",
-        "mov sp, x2",
-        "b {rust_entry}",
+        "adrp x2, {entry_el}",
+        "add x2, x2, :lo12:{entry_el}",
+        "str x1, [x2]",
+        // The store bypassed the cache, which is on when this is read.
+        "dmb sy",
+        "dc ivac, x2",
+        "dsb sy",
+        "movz x1, #:abs_g3:{rust_entry}",
+        "movk x1, #:abs_g2_nc:{rust_entry}",
+        "movk x1, #:abs_g1_nc:{rust_entry}",
+        "movk x1, #:abs_g0_nc:{rust_entry}",
+        "b {scarlet_entry}",
         "3:", "wfe", "b 3b",
-        stack = sym SWITCH_BOOT_STACK,
+        entry_el = sym SWITCH_ENTRY_EL,
         rust_entry = sym switch_entry,
+        scarlet_entry = sym board_image_entry,
     );
 }
 
-pub extern "C" fn switch_entry(dtb_paddr: usize, current_el: usize) -> ! {
+/// Runs at the kernel's virtual address, before Scarlet's own entry.
+extern "C" fn switch_entry(dtb_paddr: usize, el2_mode: u64, load_offset: usize) -> ! {
     scarlet::mem::init_bss();
-    if early::report(dtb_paddr, current_el) {
+    // SAFETY: only image_entry writes it, before this code runs.
+    let entry_el = unsafe { (&raw const SWITCH_ENTRY_EL).read_volatile() };
+    if early::report(dtb_paddr, entry_el, load_offset) {
         scarlet_modules::force_link();
-        // Re-enter the unmodified standard Image stub with the original DTB.
-        unsafe {
-            asm!("br {entry}", in("x0") dtb_paddr,
-                entry = in(reg) scarlet::arch::aarch64::boot::linux::image_entry as *const (),
-                options(noreturn));
-        }
+        linux_image_entry(dtb_paddr, el2_mode, load_offset);
     }
     loop {
         unsafe {

@@ -8,4 +8,4 @@ license = "GPL-2.0-only"
 description = "Switchvisor control device for Scarlet guests"
 
 [target.'cfg(all(target_arch = "aarch64", target_os = "none"))'.dependencies]
-scarlet = { git = "https://github.com/petitstrawberry/Scarlet", rev = "776a60176c6d16e31b62858ae24f54eec24b2e74", default-features = false, features = ["network"] }
+scarlet = { git = "https://github.com/petitstrawberry/Scarlet", rev = "e3b42f51bed1feb36564ed61e5a962907daaf587", default-features = false, features = ["network"] }

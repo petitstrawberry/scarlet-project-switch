@@ -10,7 +10,7 @@
     # The Scarlet revision the kernel and userspace come from; it must match
     # the revision projects/aarch64-switch-l4t pins. The SDK, toolchain and
     # package set are Scarlet's own, so its cached builds are reused.
-    scarlet.url = "github:petitstrawberry/Scarlet/776a60176c6d16e31b62858ae24f54eec24b2e74";
+    scarlet.url = "github:petitstrawberry/Scarlet/e3b42f51bed1feb36564ed61e5a962907daaf587";
     nixpkgs.follows = "scarlet/nixpkgs";
     scarlet-rust-toolchain.follows = "scarlet/scarlet-rust-toolchain";
     scarlet-sdk.follows = "scarlet/scarlet-sdk";

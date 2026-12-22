@@ -224,14 +224,16 @@ impl NetworkInterface for Shared {
         scarlet::network::tcp::notify_transmit_available();
         Ok(())
     }
-    fn retire_data_packets(&self) -> Result<(), &'static str> {
+    /// The worker passes completed RX frames on by itself, so this has none to
+    /// hand back.
+    fn retire_data_packets(&self) -> Result<Vec<DevicePacket>, &'static str> {
         let mut tx = self.tx.lock();
         let before = tx.len();
         tx.retain(|p| p.len >= 14 && p.data.get(12..14) == Some(&[0x88, 0x8e]));
         self.stats.lock().drops += (before - tx.len()) as u64;
         drop(tx);
         scarlet::network::tcp::notify_transmit_available();
-        Ok(())
+        Ok(Vec::new())
     }
     fn send(&self, packet: DevicePacket) -> Result<(), &'static str> {
         let link = *self.link.lock();
