@@ -56,13 +56,15 @@ let
       vendorHash,
       # Project files the kernel does not read.
       exclude ? [ ],
+      # Files elsewhere in the repository that the BSP links to.
+      linked ? [ ],
     }:
     let
       kernelRev = (lib.importTOML (root + "${dir}/scarlet.toml")).bsp.kernel.source.rev or null;
       kernelName = "scarlet-kernel-${baseNameOf dir}";
       src = lib.fileset.toSource {
         inherit root;
-        fileset = lib.fileset.unions [
+        fileset = lib.fileset.unions ([
           (lib.fileset.difference (root + dir) (
             lib.fileset.unions (
               map (path: lib.fileset.maybeMissing (root + "${dir}/${path}")) (exclude ++ [ "images.nix" "bsp/target" ])
@@ -71,8 +73,14 @@ let
           (root + "/drivers")
           (root + "/shared")
           (root + "/userspace/joycon-abi")
-        ];
+        ] ++ map (path: root + path) linked);
       };
+      # cargo-scarlet copies the BSP alone, so links out of it become files.
+      project =
+        if linked == [ ] then
+          "${src}${dir}"
+        else
+          pkgs.runCommand "${kernelName}-project" { } "cp -RL ${src}${dir} $out";
       vendor = rustNix.lib.vendorCargoDeps {
         inherit pkgs;
         name = kernelName;
@@ -96,7 +104,7 @@ let
     scarlet-sdk.lib.mkKernel {
       inherit pkgs sdk toolchain cargoConfig;
       name = kernelName;
-      project = "${src}${dir}";
+      project = "${project}";
       target = "${src}${dir}/${target}";
       cargoLock = "${src}${dir}/bsp/Cargo.lock";
       bindings = scarletBinding;
@@ -450,8 +458,16 @@ let
   bootProbeKernel = mkKernel {
     dir = bootProbeDir;
     target = "bsp/targets/aarch64-switch-none-elf.json";
-    vendorHash = lib.fakeHash;
+    vendorHash = "sha256-6LLOQbeVOfPwhQ3e452liTSvQmrPIipAM46dOCM+lL0=";
     exclude = [ "package.py" ];
+    # It has the production entry, framebuffer report and linker script.
+    linked = map (path: "${projectDir}/bsp/${path}") [
+      "build.rs"
+      "lds/aarch64_linux.ld"
+      "src/main.rs"
+      "src/entry.rs"
+      "src/early.rs"
+    ];
   };
   switchInit = crate "switch-init" {
     name = "switch-init-${arch}";
