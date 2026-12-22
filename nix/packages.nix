@@ -56,13 +56,15 @@ let
       vendorHash,
       # Project files the kernel does not read.
       exclude ? [ ],
+      # Files elsewhere in the repository that the BSP links to.
+      linked ? [ ],
     }:
     let
       kernelRev = (lib.importTOML (root + "${dir}/scarlet.toml")).bsp.kernel.source.rev or null;
       kernelName = "scarlet-kernel-${baseNameOf dir}";
       src = lib.fileset.toSource {
         inherit root;
-        fileset = lib.fileset.unions [
+        fileset = lib.fileset.unions ([
           (lib.fileset.difference (root + dir) (
             lib.fileset.unions (
               map (path: lib.fileset.maybeMissing (root + "${dir}/${path}")) (exclude ++ [ "images.nix" "bsp/target" ])
@@ -71,8 +73,14 @@ let
           (root + "/drivers")
           (root + "/shared")
           (root + "/userspace/joycon-abi")
-        ];
+        ] ++ map (path: root + path) linked);
       };
+      # cargo-scarlet copies the BSP alone, so links out of it become files.
+      project =
+        if linked == [ ] then
+          "${src}${dir}"
+        else
+          pkgs.runCommand "${kernelName}-project" { } "cp -RL ${src}${dir} $out";
       vendor = rustNix.lib.vendorCargoDeps {
         inherit pkgs;
         name = kernelName;
@@ -96,7 +104,7 @@ let
     scarlet-sdk.lib.mkKernel {
       inherit pkgs sdk toolchain cargoConfig;
       name = kernelName;
-      project = "${src}${dir}";
+      project = "${project}";
       target = "${src}${dir}/${target}";
       cargoLock = "${src}${dir}/bsp/Cargo.lock";
       bindings = scarletBinding;
@@ -105,7 +113,7 @@ let
   kernel = mkKernel {
     dir = projectDir;
     target = "bsp/targets/aarch64-switch-none-elf.json";
-    vendorHash = "sha256-iDP0r/4FSlxm09/rEsBT5JbTYCybKDP2SHxvKwYV0CA=";
+    vendorHash = "sha256-J33ttRhIdt4D3N+FptMakrpU4ntEA9tFPEGFmbkigiU=";
     # Without the project's run tools, image layers and imported firmware.
     exclude = [ "tools" "rootfs" "initramfs-dev" "bootloader" "bundles" "firmware" ];
   };
@@ -151,7 +159,7 @@ let
     crate "sgfx-backend-scarlet-maxwell-plugin" {
       name = "sgfx-backend-scarlet-maxwell-plugin-${arch}";
       package = "sgfx-backend-scarlet-maxwell-plugin";
-      cargoHash = "sha256-8wK/F+G55DSugNXpG6TXJvOAGJNORPri2+bYkp235PE=";
+      cargoHash = "sha256-4TMLzv4FS64Wwy4ClSSFKc7UjNm6OZTzNMNzsAWnOMs=";
       libraries = [ "sgfx_scarlet_maxwell" ];
       # The packaged Scarlet std has native objects without LLVM bitcode, so
       # the driver links without cross-crate LTO.
@@ -187,14 +195,14 @@ let
   joycond = crate "joycond" {
     name = "joycond-${arch}";
     package = "joycond";
-    cargoHash = "sha256-DACGgaXD/jpR90Ia/XTTFsHTBRPZEYXOhMorKt89xWQ=";
+    cargoHash = "sha256-5G3+JA8JBU3mznLhe0vYI85RJ4c9f5rNCMwAur6XNc8=";
     bins = [ "joycond" ];
   };
 
   joyconManager = crate "joycon-manager" {
     name = "joycon-manager-${arch}";
     package = "joycon-manager";
-    cargoHash = "sha256-RsQISqciDK27HvaOhSAmtfMb+/Rvfot10umN5FGNyRA=";
+    cargoHash = "sha256-Khf/+VpT6nR/xN8rh6fsUrdd5WQhIRft2IVClUT/zC4=";
     bins = [ "joycon-manager" ];
   };
 
@@ -450,13 +458,21 @@ let
   bootProbeKernel = mkKernel {
     dir = bootProbeDir;
     target = "bsp/targets/aarch64-switch-none-elf.json";
-    vendorHash = lib.fakeHash;
+    vendorHash = "sha256-k7Npb5ZdZKobCrgC1pvS9ndgCcdqBFPa55i6bZKQJgw=";
     exclude = [ "package.py" ];
+    # It has the production entry, framebuffer report and linker script.
+    linked = map (path: "${projectDir}/bsp/${path}") [
+      "build.rs"
+      "lds/aarch64_linux.ld"
+      "src/main.rs"
+      "src/entry.rs"
+      "src/early.rs"
+    ];
   };
   switchInit = crate "switch-init" {
     name = "switch-init-${arch}";
     package = "switch-init";
-    cargoHash = "sha256-dtpd0PPvWM8/Zo2RnxBr5OTrJJIkXbHGyMomanE7hjA=";
+    cargoHash = "sha256-YSkVbUd37MxTlRrmZ55s6t5tRDFfblVtdBS8qh8mnFU=";
     bins = [ "switch-init" ];
   };
   bootProbeInitramfs = scarlet-sdk.lib.mkImages {

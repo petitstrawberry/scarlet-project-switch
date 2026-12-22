@@ -34,8 +34,10 @@ After all global initialization and the BSP's first task claim, the Image
 hook calls PSCI VERSION and CPU_ON64 through the DTB-selected SMC/HVC conduit.
 CPU_ON receives the physical AP entry address and logical CPU ID as context.
 Each AP gets its own existing kernel boot-stack slot, uses the same EL1
-normalization as the boot CPU, and enables the immutable, cache-clean early
-identity page table. It then enters the common `start_ap` path, switches to
+normalization as the boot CPU, enables the immutable, cache-clean early page
+table and jumps to the kernel's virtual address. The early table also maps the
+image at its physical address, where the AP turns the MMU on. The AP then
+enters the common `start_ap` path, switches to
 the saved runtime kernel tables, initializes its per-CPU vectors and trampoline,
 cold-initializes its banked GIC interface, and initializes its local timer.
 The ordinary scheduler programs its timer PPI and registers the CPU online.

@@ -46,7 +46,7 @@ path = "bsp"
 package = "scarlet"
 [bsp.kernel]
 source = {{ git = "https://github.com/petitstrawberry/Scarlet", rev = "{REV}" }}
-features = {{ linux-boot = true, limine = false, hypervisor = false, network = true, user-fpu = true, user-vector = false }}
+features = {{ linux-boot = true, limine = false, hypervisor = false, network = true, usb = true, user-fpu = true, user-vector = false }}
 [modules]
 scarlet-usb-probe-qa = {{ path = "{ROOT / 'tests/usb-probe-qa'}", enabled = true }}
 ''')

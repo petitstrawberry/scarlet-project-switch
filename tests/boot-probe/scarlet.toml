@@ -8,7 +8,7 @@ path = "bsp"
 package = "scarlet"
 
 [bsp.kernel]
-source = { git = "https://github.com/petitstrawberry/Scarlet", rev = "776a60176c6d16e31b62858ae24f54eec24b2e74" }
-features = { linux-boot = true, limine = false, hypervisor = false, network = true, user-fpu = true, user-vector = true }
+source = { git = "https://github.com/petitstrawberry/Scarlet", rev = "e3b42f51bed1feb36564ed61e5a962907daaf587" }
+features = { linux-boot = true, limine = false, hypervisor = false, network = true, bluetooth = true, wireless = true, gpu = true, usb = true, graphics = true, abi-linux = true, abi-android = true, abi-xv6 = true, user-fpu = true, user-vector = true }
 
 [modules]

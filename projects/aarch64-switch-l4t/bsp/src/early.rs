@@ -1,28 +1,54 @@
-//! Boot-CPU diagnostics before Scarlet changes EL or installs a page table.
+//! Boot-CPU diagnostics before Scarlet installs its own page table. The image is
+//! mapped at its link address already; the framebuffer and the UART are mapped
+//! here, at their physical addresses.
 //! No allocator, logging locks, or uninitialized firmware UARTs are used here.
 
 use core::fmt::{self, Write};
 use core::ptr::{read_volatile, write_volatile};
 use fdt::{Fdt, node::FdtNode};
 use font8x8::UnicodeFonts;
+use scarlet_modules::scarlet::arch::aarch64::boot::linux::map_early;
+use scarlet_modules::scarlet::vm::vmem::MemoryAttribute;
 
 unsafe extern "C" {
     static __KERNEL_SPACE_START: u8;
     static __KERNEL_SPACE_END: u8;
 }
 
-pub fn report(dtb_paddr: usize, current_el: usize) -> bool {
+/// Reports the state at entry and tells whether to go on to the kernel.
+///
+/// `load_offset` is the image's link address less its physical address.
+pub fn report(dtb_paddr: usize, entry_el: usize, load_offset: usize) -> bool {
     let Some(fdt) = validated_fdt(dtb_paddr) else {
         return false;
     };
     let mut console = Console {
         framebuffer: fdt
             .all_nodes()
-            .find_map(|node| Framebuffer::from_node(&node, &fdt, dtb_paddr)),
+            .find_map(|node| Framebuffer::from_node(&node, &fdt, dtb_paddr, load_offset))
+            .filter(|fb| {
+                // SAFETY: called from the BSP's entry. The parser accepts only
+                // a framebuffer apart from the image, the DTB and the initramfs.
+                unsafe {
+                    map_early(
+                        fb.base,
+                        fb.stride * fb.height,
+                        MemoryAttribute::NonCacheable,
+                        load_offset,
+                    )
+                }
+                .is_ok()
+            }),
         uart: fdt
             .chosen()
             .stdout()
-            .and_then(|node| Uart::from_node(&node)),
+            .and_then(|node| Uart::from_node(&node))
+            .filter(|uart| {
+                // SAFETY: called from the BSP's entry. The UARTs accepted are
+                // among other device registers.
+                unsafe { map_early(uart.base(), 0x40, MemoryAttribute::Device, load_offset) }
+                    .is_ok()
+            }),
         x: 24,
         y: 24,
     };
@@ -31,10 +57,13 @@ pub fn report(dtb_paddr: usize, current_el: usize) -> bool {
     }
     let _ = writeln!(console, "SCARLET SWITCH");
     let _ = writeln!(console, "BSP boot probe reached");
-    let _ = writeln!(console, "CurrentEL = EL{current_el}");
+    let _ = writeln!(console, "CurrentEL = EL{entry_el}");
     let _ = writeln!(console, "DTB = {dtb_paddr:#018x}");
     let _ = writeln!(console, "DTB size = {} bytes", fdt.total_size());
-    let _ = writeln!(console, "MMU = OFF; boot CPU probe");
+    let _ = writeln!(console, "MMU = OFF at entry; boot CPU probe");
+    let kernel_start = (&raw const __KERNEL_SPACE_START) as usize;
+    let _ = writeln!(console, "Kernel VA = {kernel_start:#018x}");
+    let _ = writeln!(console, "Kernel PA = {:#018x}", kernel_start - load_offset);
     let kernel = fdt
         .find_node("/chosen")
         .and_then(|node| node.property("scarlet,boot-mode"))
@@ -45,7 +74,7 @@ pub fn report(dtb_paddr: usize, current_el: usize) -> bool {
     } else {
         let _ = writeln!(console, "PROBE COMPLETE; CPU parked");
     }
-    // MMU/cache were off on entry, so framebuffer stores reach scanout memory.
+    // The framebuffer is mapped non-cacheable, so its stores reach memory.
     unsafe {
         core::arch::asm!("dsb sy", options(nostack));
     }
@@ -94,7 +123,12 @@ struct Framebuffer {
 }
 
 impl Framebuffer {
-    fn from_node(node: &FdtNode<'_, '_>, fdt: &Fdt<'_>, dtb: usize) -> Option<Self> {
+    fn from_node(
+        node: &FdtNode<'_, '_>,
+        fdt: &Fdt<'_>,
+        dtb: usize,
+        load_offset: usize,
+    ) -> Option<Self> {
         if !enabled(node) || !compatible(node, "simple-framebuffer") {
             return None;
         }
@@ -130,8 +164,8 @@ impl Framebuffer {
         {
             return None;
         }
-        let kernel_start = (&raw const __KERNEL_SPACE_START) as usize;
-        let kernel_end = (&raw const __KERNEL_SPACE_END) as usize;
+        let kernel_start = (&raw const __KERNEL_SPACE_START) as usize - load_offset;
+        let kernel_end = (&raw const __KERNEL_SPACE_END) as usize - load_offset;
         if overlaps(base, end, kernel_start, kernel_end)
             || overlaps(base, end, dtb, dtb.checked_add(fdt.total_size())?)
         {
@@ -238,6 +272,12 @@ impl Uart {
             return Some(Self::Tegra(base));
         }
         None
+    }
+
+    fn base(&self) -> usize {
+        match *self {
+            Self::Pl011(base) | Self::Tegra(base) => base,
+        }
     }
 
     fn putc(&self, byte: u8) {

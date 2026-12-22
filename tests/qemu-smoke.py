@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the actual physical-link Image on an emulated Cortex-A57.
+"""Exercise the actual Image on an emulated Cortex-A57.
 
 This verifies CPU/entry/framebuffer behavior. It does not emulate Tegra or Hekate.
 """
@@ -24,6 +24,8 @@ import nix_outputs  # noqa: E402
 OUT = ROOT / ".cache/qa"
 FB_BASE = 0xb0000000
 FB_SIZE = 720 * 1280 * 4
+LOAD = 0x80200000
+KERNEL_VA = 0xffffffff80000000
 
 def fixture(initrd_size, mode="probe", framebuffer=True, invalid_stride=False, uart=True, pci_host=None,
             framebuffer_format="a8b8g8r8"):
@@ -162,11 +164,11 @@ def boot_fixture():
     return nix_outputs.build("switch-boot-probe")
 
 
-def run(name, el1=False, kernel=False, framebuffer=True, invalid_stride=False, invalid_magic=False, uart=True, pci_host=None):
+def run(name, el1=False, kernel=False, framebuffer=True, invalid_stride=False, invalid_magic=False, uart=True, pci_host=None, load=LOAD):
     case = OUT / name
     case.mkdir(parents=True, exist_ok=True)
     (case / "entry.o").unlink(missing_ok=True)
-    subprocess.run(["aarch64-unknown-linux-gnu-as", f"--defsym=ENTER_EL1={int(el1)}", str(ROOT / "tests/entry.S"), "-o", str(case / "entry.o")], check=True)
+    subprocess.run(["aarch64-unknown-linux-gnu-as", f"--defsym=ENTER_EL1={int(el1)}", f"--defsym=IMAGE_BASE={load:#x}", str(ROOT / "tests/entry.S"), "-o", str(case / "entry.o")], check=True)
     subprocess.run(["llvm-objcopy", "-O", "binary", str(case / "entry.o"), str(case / "entry.bin")], check=True)
     boot = boot_fixture()
     image = case / "Image"
@@ -190,7 +192,7 @@ def run(name, el1=False, kernel=False, framebuffer=True, invalid_stride=False, i
            "-nodefaults", "-display", "none", "-serial", f"file:{serial}", "-monitor", "none",
            "-qmp", f"unix:{qmp_path},server=on,wait=off",
            "-device", f"loader,file={case / 'entry.bin'},addr=0x80000000,cpu-num=0,force-raw=on",
-           "-device", f"loader,file={image},addr=0x80200000,force-raw=on",
+           "-device", f"loader,file={image},addr={load:#x},force-raw=on",
            "-device", f"loader,file={dtb},addr=0x8d000000,force-raw=on",
            "-device", f"loader,file={boot / 'initramfs'},addr=0x92000000,force-raw=on"]
     for cpu in range(1, 4):
@@ -225,9 +227,13 @@ def run(name, el1=False, kernel=False, framebuffer=True, invalid_stride=False, i
                 assert expected in text, f"missing {expected}: {text[-2500:]}"
                 if uart:
                     assert f"CurrentEL = EL{1 if el1 else 2}" in text
+                    # The entry moves the image up to a 2 MiB boundary.
+                    kernel_pa = (load + 0x1fffff) & ~0x1fffff
+                    assert f"Kernel VA = {KERNEL_VA:#018x}" in text
+                    assert f"Kernel PA = {kernel_pa:#018x}" in text
                 if kernel:
                     if uart:
-                        assert "[linux-boot] temporary identity/HHDM page table active" in text
+                        assert f"[linux-boot] kernel at {KERNEL_VA:#x} (physical {kernel_pa:#x})" in text
                     if uart:
                         assert "SCARLET SWITCH USERSPACE REACHED" in text
                     if uart:
@@ -307,11 +313,14 @@ def main():
     args = parser.parse_args()
     cases = [("probe-el2", {}), ("probe-el1", {"el1": True}),
              ("uart-only", {"framebuffer": False}),
+             ("probe-moved-el2", {"load": LOAD + 0x1000}),
              ("invalid-stride", {"invalid_stride": True}),
              ("invalid-fdt", {"invalid_magic": True})]
     if args.kernel or args.timer:
         cases.extend([("kernel-el2", {"kernel": True, "framebuffer": False}),
                       ("kernel-el1", {"el1": True, "kernel": True, "framebuffer": False}),
+                      ("kernel-moved-el2", {"kernel": True, "framebuffer": False, "load": LOAD + 0x1000}),
+                      ("kernel-moved-el1", {"kernel": True, "framebuffer": False, "el1": True, "load": LOAD + 0x1ff000}),
                       ("kernel-fb-el2", {"kernel": True}),
                       ("kernel-fb-el1", {"kernel": True, "el1": True}),
                       ("kernel-screen-el2", {"kernel": True, "uart": False}),

@@ -19,7 +19,7 @@ python3 tests/isa-audit.py
 python3 tests/check-isa.py
 ```
 
-The QEMU suite loads the packaged physical-link Image on Cortex-A57.
+The QEMU suite loads the packaged Image on Cortex-A57.
 It covers EL1/EL2 entry, framebuffer and UART output, invalid FDT/framebuffer
 rejection, generic PCI host selection, diagnostic `/init` arrival and
 measured timer sleeps. The entry fixture initializes the secure GIC priority
@@ -43,7 +43,8 @@ framebuffer parser and packaging helpers. `nix build .#switch-boot-probe`
 builds it without firmware or SD menu entries: the kernel, an initramfs of
 `switch-init` and the dynamic loader (`tests/boot-probe/images.nix`), and the
 packaged `Image`, `uImage` and `initramfs`. The QEMU fixture selects probe or kernel mode in its FDT.
-The probe prints its entry state and parks CPU0. The kernel's `/init` prints:
+The probe prints its entry state and the kernel's virtual and physical base,
+and parks CPU0. The kernel's `/init` prints:
 
 ```text
 SCARLET SWITCH USERSPACE REACHED

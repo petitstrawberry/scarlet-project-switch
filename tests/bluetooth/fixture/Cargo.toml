@@ -9,5 +9,5 @@ name = "bluetooth-qa-kernel"
 path = "main.rs"
 
 [dependencies]
-scarlet = { git = "https://github.com/petitstrawberry/Scarlet", rev = "776a60176c6d16e31b62858ae24f54eec24b2e74", default-features = false, features = ["linux-boot", "network", "user-fpu", "user-vector"] }
+scarlet = { git = "https://github.com/petitstrawberry/Scarlet", rev = "e3b42f51bed1feb36564ed61e5a962907daaf587", default-features = false, features = ["linux-boot", "network", "user-fpu", "user-vector"] }
 scarlet-driver-joycon-bt = { path = "../../../drivers/input/joycon-bt" }

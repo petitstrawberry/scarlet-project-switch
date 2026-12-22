@@ -9,7 +9,11 @@ PHDRS {
 }
 
 SECTIONS {
-    . = 0x80200000;
+    /*
+     * The kernel's virtual address. U-Boot loads the Image at 0x80200000; the
+     * entry moves it to a 2 MiB boundary if it is not at one, and maps it here.
+     */
+    . = 0xffffffff80000000;
     __KERNEL_SPACE_START = .;
     .head : {
         KEEP(*(.head.text.switch_header))
@@ -59,10 +63,15 @@ SECTIONS {
         . += 2M;
         __FDT_RESERVED_END = .;
     } :data
+    /* Page tables the entry uses before it clears .bss. */
+    .boot_stub_tables (NOLOAD) : ALIGN(0x1000) { *(.boot_stub_tables) } :data
     __KERNEL_SPACE_END = .;
     __KERNEL_IMAGE_SIZE = __KERNEL_SPACE_END - __KERNEL_SPACE_START;
-    ASSERT(_switch_head == 0x80200000, "Image header must be first")
-    ASSERT(__KERNEL_SPACE_END < 0x8d000000, "Kernel overlaps the L4T DTB buffer")
+    ASSERT(_switch_head == __KERNEL_SPACE_START, "Image header must be first")
+    ASSERT(__IMAGE_MOVE_END <= __KERNEL_SPACE_START + 0x1000, "The code that moves the image must be in its first page")
+    /* From the load address to the DTB buffer at 0x8d000000, with the room for
+     * the move. */
+    ASSERT(__KERNEL_IMAGE_SIZE + 0x200000 < 0x8d000000 - 0x80200000, "Kernel overlaps the L4T DTB buffer")
     /DISCARD/ : {
         *(.head.text.header)
         *(.eh_frame*)

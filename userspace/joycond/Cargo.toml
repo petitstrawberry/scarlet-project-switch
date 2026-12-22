@@ -15,8 +15,8 @@ scarlet-switch-joycon-abi = { path = "../joycon-abi" }
 
 # Native syscall wrappers support these architectures (including the Arm host tests).
 [target.'cfg(any(target_arch = "aarch64", target_arch = "riscv32", target_arch = "riscv64"))'.dependencies]
-scarlet-abi = { git = "https://github.com/petitstrawberry/Scarlet", rev = "776a60176c6d16e31b62858ae24f54eec24b2e74" }
-scarlet-os = { git = "https://github.com/petitstrawberry/Scarlet", rev = "776a60176c6d16e31b62858ae24f54eec24b2e74", default-features = false, features = ["std"] }
+scarlet-abi = { git = "https://github.com/petitstrawberry/Scarlet", rev = "e3b42f51bed1feb36564ed61e5a962907daaf587" }
+scarlet-os = { git = "https://github.com/petitstrawberry/Scarlet", rev = "e3b42f51bed1feb36564ed61e5a962907daaf587", default-features = false, features = ["std"] }
 
 [target.'cfg(target_os = "scarlet")'.dependencies]
-scarlet-accounts = { git = "https://github.com/petitstrawberry/Scarlet", rev = "776a60176c6d16e31b62858ae24f54eec24b2e74" }
+scarlet-accounts = { git = "https://github.com/petitstrawberry/Scarlet", rev = "e3b42f51bed1feb36564ed61e5a962907daaf587" }
